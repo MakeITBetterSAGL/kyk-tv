@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,11 +41,15 @@ class MainActivity : ComponentActivity() {
     private val model by viewModels<SessionViewModel>()
     private var usingRemote by mutableStateOf(false)
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        detectRemote(event)
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun detectRemote(event: KeyEvent) {
         if (event.action == KeyEvent.ACTION_DOWN && event.keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_CENTER) {
             usingRemote = true
         }
-        return super.dispatchKeyEvent(event)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -65,7 +70,10 @@ class MainActivity : ComponentActivity() {
                     onBackground = Foreground, surface = SurfaceColor, onSurface = Foreground,
                     inverseSurface = Accent, inverseOnSurface = Background
                 )) {
-                    Surface(Modifier.fillMaxSize(), color = Background) {
+                    Surface(Modifier.fillMaxSize().onPreviewKeyEvent {
+                        detectRemote(it.nativeKeyEvent)
+                        false
+                    }, color = Background) {
                         when (val current = session) {
                             is Session.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(Modifier.size(28.dp))
