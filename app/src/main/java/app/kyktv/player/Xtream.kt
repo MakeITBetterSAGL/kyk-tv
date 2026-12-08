@@ -12,9 +12,11 @@ import retrofit2.http.Query
 class Account private constructor(val server: HttpUrl, val username: String, val password: String) {
     companion object {
         fun create(server: String, username: String, password: String): Account {
-            val url = server.trim().toHttpUrlOrNull()
+            val address = server.trim()
+            val url = address.toHttpUrlOrNull()
             require(
-                url != null && url.username.isEmpty() && url.password.isEmpty()
+                url != null && address.startsWith("${url.scheme}://", ignoreCase = true)
+                    && url.username.isEmpty() && url.password.isEmpty()
                     && url.query == null && url.fragment == null
             ) { "Inserisci l’indirizzo HTTP o HTTPS del provider." }
             require(username.isNotBlank() && password.isNotBlank()) { "Inserisci nome utente e password." }

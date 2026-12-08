@@ -14,7 +14,10 @@ import org.junit.Test
 class XtreamTest {
     @Test
     fun rejectsUnsupportedAndAmbiguousProviderUrls() {
-        for (url in listOf("ftp://provider.example", "https://user@provider.example", "https://provider.example/?key=x")) {
+        for (url in listOf(
+            "ftp://provider.example", "http:provider.example",
+            "https://user@provider.example", "https://provider.example/?key=x"
+        )) {
             assertThrows(IllegalArgumentException::class.java) { Account.create(url, "user", "password") }
         }
     }
