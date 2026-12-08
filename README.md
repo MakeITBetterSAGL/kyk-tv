@@ -4,7 +4,7 @@ Player IPTV nativo per smartphone Android, Android TV e Google TV, con interfacc
 
 ## APK debug
 
-Dalla scheda [Actions](https://github.com/MakeITBetterSAGL/kyk-tv/actions/workflows/android.yml), apri l’esecuzione riuscita del branch `develop` e scarica l’artefatto **KYK-TV-0.3.0-debug**. Estrai e installa `app-debug.apk`, oppure collegati al dispositivo via ADB:
+Dalla scheda [Actions](https://github.com/MakeITBetterSAGL/kyk-tv/actions/workflows/android.yml), apri l’esecuzione riuscita del branch `develop` e scarica l’artefatto **KYK-TV-0.4.0-debug**. Estrai e installa `app-debug.apk`, oppure collegati al dispositivo via ADB:
 
 ```sh
 adb install -r app-debug.apk
@@ -18,13 +18,16 @@ Per compilare in locale servono JDK 17 e Android SDK 35. Su Windows usa `gradlew
 
 L’APK locale si trova in `app/build/outputs/apk/debug/app-debug.apk`.
 
-## Versione 0.3.0
+## Versione 0.4.0
 
 - Accesso Xtream e salvataggio locale cifrato con una chiave Android Keystore.
 - Cataloghi Diretta, Film e Serie. Film e Serie si caricano all’apertura delle rispettive schede, con stagioni ed episodi nella scheda della serie.
 - **Attivazione cataloghi** per accendere o spegnere separatamente Film e Serie.
-- **Gestione categorie** per scegliere le categorie visibili di Diretta, Film e Serie.
-- **Visualizzazione** per mostrare i numeri Xtream, scegliere il tema scuro, chiaro o di sistema e disporre le categorie sopra o a destra. Il tema vale per l’app, mentre le altre preferenze valgono per l’account sul dispositivo.
+- **Gestione categorie** per scegliere le categorie visibili di Diretta, Film e Serie, anche tutte insieme.
+- **Visualizzazione** per scegliere tema, palette blu, verde, gialla o rosa soft e scala di testo e interfaccia. Qui si impostano anche i numeri Xtream e la posizione delle categorie. Tema, palette e scala valgono per l’app. Le preferenze dei cataloghi valgono per l’account sul dispositivo.
+- La ricerca filtra per nome nel catalogo selezionato e accetta anche il numero esatto di un canale.
+- **Gestione provider Xtream** per verificare e sostituire l’account attivo o rimuoverlo.
+- **Riproduzione** per raggruppare le varianti live con lo stesso nome base e suffissi riconosciuti come SD, HD, FHD o 4K. La qualità automatica usa la stima di banda di Media3. Il passaggio fra URL separati riapre il flusso e può causare un breve stacco.
 - **Aggiornamento cataloghi** per aggiornare i cataloghi attivi su richiesta o automaticamente ogni 1, 6, 12 o 24 ore. L’aggiornamento automatico è eseguito mentre l’app è in primo piano e, per impostazione iniziale, è ogni 24 ore.
 - Riproduzione a schermo intero. Tocca il video o usa il D-pad per far apparire i controlli. Per la diretta, in caso di errore, puoi ritentare o cambiare tra HLS e MPEG-TS.
 - Rimozione delle credenziali quando esci dall’account.
