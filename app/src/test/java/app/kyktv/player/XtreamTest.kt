@@ -27,13 +27,14 @@ class XtreamTest {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("""{"user_info":{"auth":1,"status":"Active"}}"""))
             server.enqueue(MockResponse().setBody("""[{"category_id":7,"category_name":"Notizie"}]"""))
-            server.enqueue(MockResponse().setBody("""[{"stream_id":42,"name":"Canale","category_id":7}]"""))
+            server.enqueue(MockResponse().setBody("""[{"stream_id":42,"name":"Canale","category_id":7,"num":123}]"""))
             val account = Account.create(server.url("/").toString(), "user", "password")
             val channel = runBlocking { XtreamRepository().load(account) }.channels.single()
             val liveUrl = account.liveUrl(channel, false)
             assertEquals("http", liveUrl.scheme)
             assertEquals(server.port, liveUrl.port)
             assertEquals("/live/user/password/42.m3u8", liveUrl.encodedPath)
+            assertEquals("123", channel.number)
             assertEquals(3, server.requestCount)
         }
     }
@@ -74,6 +75,44 @@ class XtreamTest {
         val account = Account.create(server.url("/").toString(), "user", "password")
         assertThrows(AccountRejected::class.java) { runBlocking { repository.load(account) } }
         assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun importsFilmsSeriesAndSeasonEpisodes() = withProvider { server, repository ->
+        server.enqueue(MockResponse().setBody("""[{"category_id":"1","category_name":"Cinema"}]"""))
+        server.enqueue(MockResponse().setBody("""
+            [{"stream_id":"15","category_id":1,"name":"Film","container_extension":"mkv"}]
+        """.trimIndent()))
+        server.enqueue(MockResponse().setBody("""[{"category_id":"1","category_name":"Serie TV"}]"""))
+        server.enqueue(MockResponse().setBody("""[{"series_id":25,"category_id":1,"name":"Serie"}]"""))
+        server.enqueue(MockResponse().setBody("""
+            {"episodes":{"2":[{"id":"41","episode_num":"2","container_extension":"mp4"},
+                              {"id":40,"episode_num":1,"container_extension":"mkv"}],
+                         "1":[{"id":"31","season":1,"episode_num":1},null]}}
+        """.trimIndent()))
+        val account = Account.create(server.url("/iptv").toString(), "user", "password")
+        runBlocking {
+            val films = repository.catalog(account, CatalogSection.MOVIES)
+            val film = films.channels.single()
+            assertEquals("Cinema", films.categories.single().name)
+            assertEquals("/iptv/movie/user/password/15.mkv",
+                account.streamUrl("movie", requireNotNull(film.id), film.extension).encodedPath)
+
+            val series = repository.catalog(account, CatalogSection.SERIES)
+            assertEquals("Serie TV", series.categories.single().name)
+            val seasons = repository.seasons(account, requireNotNull(series.channels.single().id))
+            assertEquals(listOf(1, 2), seasons.map { it.number })
+            assertEquals(listOf(40L, 41L), seasons[1].episodes.map { it.id })
+            val episode = seasons[1].episodes.first()
+            assertEquals("/iptv/series/user/password/40.mkv",
+                account.streamUrl("series", requireNotNull(episode.id), episode.extension).encodedPath)
+        }
+        val requests = List(5) { requireNotNull(server.takeRequest().requestUrl) }
+        assertEquals(
+            listOf("get_vod_categories", "get_vod_streams", "get_series_categories", "get_series", "get_series_info"),
+            requests.map { it.queryParameter("action") }
+        )
+        assertEquals("25", requests.last().queryParameter("series_id"))
     }
 
     private fun withProvider(test: (MockWebServer, XtreamRepository) -> Unit) {

@@ -1,5 +1,7 @@
 package app.kyktv.player
 
+import com.google.gson.Gson
+import com.google.gson.JsonElement
 import com.google.gson.annotations.SerializedName
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -27,12 +29,16 @@ class Account private constructor(val server: HttpUrl, val username: String, val
 
     fun liveUrl(channel: Channel, transportStream: Boolean): HttpUrl {
         val extension = if (transportStream) "ts" else "m3u8"
-        val id = requireNotNull(channel.id)
+        return streamUrl("live", requireNotNull(channel.id), extension)
+    }
+
+    fun streamUrl(directory: String, id: Long, extension: String?): HttpUrl {
+        val format = extension?.trim()?.takeIf { it.matches(Regex("[A-Za-z0-9]{1,10}")) } ?: "mp4"
         return server.newBuilder()
-            .addPathSegment("live")
+            .addPathSegment(directory)
             .addPathSegment(username)
             .addPathSegment(password)
-            .addPathSegment("$id.$extension")
+            .addPathSegment("$id.$format")
             .build()
     }
 }
@@ -43,13 +49,31 @@ data class Category(
 )
 
 data class Channel(
-    @SerializedName("stream_id") val id: Long?,
+    @SerializedName(value = "stream_id", alternate = ["series_id"]) val id: Long?,
     val name: String?,
-    @SerializedName("category_id") val categoryId: String?
+    @SerializedName("category_id") val categoryId: String?,
+    @SerializedName("container_extension") val extension: String? = null,
+    @SerializedName("num") val number: String? = null
 )
 
 data class Catalog(val categories: List<Category>, val channels: List<Channel>)
 
+enum class CatalogSection(val label: String, val categoriesAction: String, val itemsAction: String) {
+    LIVE("Diretta", "get_live_categories", "get_live_streams"),
+    MOVIES("Film", "get_vod_categories", "get_vod_streams"),
+    SERIES("Serie", "get_series_categories", "get_series")
+}
+
+data class Episode(
+    val id: Long?,
+    val title: String?,
+    @SerializedName("episode_num") val number: Int?,
+    val season: Int?,
+    @SerializedName("container_extension") val extension: String?
+)
+
+data class Season(val number: Int, val episodes: List<Episode>)
+internal data class SeriesResponse(val episodes: JsonElement?)
 internal data class AuthResponse(@SerializedName("user_info") val user: UserInfo?)
 internal data class UserInfo(val auth: String?, val status: String?)
 
@@ -57,11 +81,20 @@ internal interface XtreamApi {
     @GET("player_api.php")
     suspend fun authenticate(@Query("username") username: String, @Query("password") password: String): AuthResponse
 
-    @GET("player_api.php?action=get_live_categories")
-    suspend fun categories(@Query("username") username: String, @Query("password") password: String): List<Category?>
+    @GET("player_api.php")
+    suspend fun categories(
+        @Query("action") action: String, @Query("username") username: String, @Query("password") password: String
+    ): List<Category?>
 
-    @GET("player_api.php?action=get_live_streams")
-    suspend fun channels(@Query("username") username: String, @Query("password") password: String): List<Channel?>
+    @GET("player_api.php")
+    suspend fun channels(
+        @Query("action") action: String, @Query("username") username: String, @Query("password") password: String
+    ): List<Channel?>
+
+    @GET("player_api.php?action=get_series_info")
+    suspend fun series(
+        @Query("series_id") id: Long, @Query("username") username: String, @Query("password") password: String
+    ): SeriesResponse
 }
 
 class AccountRejected : Exception()
@@ -69,22 +102,49 @@ class AccountRejected : Exception()
 class XtreamRepository(
     private val client: OkHttpClient = OkHttpClient.Builder().followRedirects(false).build()
 ) {
-    suspend fun load(account: Account): Catalog {
-        val api = Retrofit.Builder()
+    private val gson = Gson()
+
+    private fun api(account: Account): XtreamApi =
+        Retrofit.Builder()
             .baseUrl(account.server)
             .client(client)
-            .addConverterFactory(GsonConverterFactory.create())
+            .addConverterFactory(GsonConverterFactory.create(gson))
             .build()
             .create(XtreamApi::class.java)
 
-        val user = api.authenticate(account.username, account.password).user
+    suspend fun load(account: Account): Catalog {
+        val user = api(account).authenticate(account.username, account.password).user
         if (user?.auth != "1" || (user.status != null && !user.status.equals("active", ignoreCase = true))) {
             throw AccountRejected()
         }
-        val categories = api.categories(account.username, account.password).filterNotNull()
+        return catalog(account, CatalogSection.LIVE)
+    }
+
+    suspend fun catalog(account: Account, section: CatalogSection): Catalog {
+        val api = api(account)
+        val categories = api.categories(section.categoriesAction, account.username, account.password).filterNotNull()
             .filter { !it.id.isNullOrBlank() && !it.name.isNullOrBlank() }.distinctBy { it.id }
-        val channels = api.channels(account.username, account.password).filterNotNull()
+        val channels = api.channels(section.itemsAction, account.username, account.password).filterNotNull()
             .filter { (it.id ?: 0L) > 0 && !it.name.isNullOrBlank() }.distinctBy { it.id }
         return Catalog(categories, channels)
+    }
+
+    suspend fun seasons(account: Account, id: Long): List<Season> {
+        val episodes = api(account).series(id, account.username, account.password).episodes ?: return emptyList()
+        val groups = when {
+            episodes.isJsonObject -> episodes.asJsonObject.entrySet().map { it.key.toIntOrNull() to it.value }
+            episodes.isJsonArray && episodes.asJsonArray.any { it.isJsonObject } -> listOf(null to episodes)
+            episodes.isJsonArray -> episodes.asJsonArray.mapIndexed { index, value -> index to value }
+            else -> emptyList()
+        }
+        return groups.flatMap { (number, group) ->
+            if (!group.isJsonArray) emptyList() else group.asJsonArray.mapNotNull { item ->
+                if (!item.isJsonObject) return@mapNotNull null
+                val episode = gson.fromJson(item, Episode::class.java)
+                if ((episode.id ?: 0L) <= 0) null else (episode.season ?: number ?: 1) to episode
+            }
+        }.groupBy({ it.first }, { it.second }).toSortedMap().map { (number, items) ->
+            Season(number, items.distinctBy { it.id }.sortedBy { it.number ?: Int.MAX_VALUE })
+        }
     }
 }
