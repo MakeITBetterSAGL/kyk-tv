@@ -9,7 +9,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -25,9 +29,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Button as TvButton
 import androidx.tv.material3.ButtonDefaults as TvButtonDefaults
+import androidx.tv.material3.LocalContentColor as TvContentColor
 import androidx.tv.material3.MaterialTheme as TvTheme
 import androidx.tv.material3.Text as TvText
 import androidx.tv.material3.darkColorScheme as tvDarkColorScheme
@@ -61,26 +67,49 @@ class MainActivity : ComponentActivity() {
         setContent {
             val tv = television || usingRemote
             val session by model.session.collectAsStateWithLifecycle()
-            MaterialTheme(colorScheme = darkColorScheme(
-                primary = Accent, onPrimary = Background, background = Background,
-                onBackground = Foreground, surface = SurfaceColor, onSurface = Foreground
-            )) {
+            val appearance = remember { AppearancePreferences(this) }
+            var theme by remember { mutableStateOf(appearance.theme) }
+            val dark = when (theme) {
+                AppTheme.DARK -> true
+                AppTheme.LIGHT -> false
+                AppTheme.SYSTEM -> isSystemInDarkTheme()
+            }
+            val colors = if (dark) darkColorScheme(
+                primary = Accent, onPrimary = Background, background = Background, surface = SurfaceColor,
+                onBackground = Foreground, onSurface = Foreground,
+                secondaryContainer = Color(0xFF293A35), onSecondaryContainer = Color(0xFFD4E7DF)
+            ) else lightColorScheme(
+                primary = Color(0xFF356457), onPrimary = Color.White,
+                background = Color(0xFFF5F6F3), surface = Color(0xFFE6EAE6),
+                onBackground = Color(0xFF18221E), onSurface = Color(0xFF18221E),
+                secondaryContainer = Color(0xFFD2E5DC), onSecondaryContainer = Color(0xFF203B32)
+            )
+            LaunchedEffect(dark) {
+                enableEdgeToEdge(
+                    statusBarStyle = androidx.activity.SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark },
+                    navigationBarStyle = androidx.activity.SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark }
+                )
+            }
+            MaterialTheme(colorScheme = colors) {
                 TvTheme(colorScheme = tvDarkColorScheme(
-                    primary = Accent, onPrimary = Background, background = Background,
-                    onBackground = Foreground, surface = SurfaceColor, onSurface = Foreground,
-                    inverseSurface = Accent, inverseOnSurface = Background
+                    primary = colors.primary, onPrimary = colors.onPrimary, background = colors.background,
+                    onBackground = colors.onBackground, surface = colors.surface, onSurface = colors.onSurface,
+                    inverseSurface = colors.primary, inverseOnSurface = colors.onPrimary
                 )) {
                     Surface(Modifier.fillMaxSize().onPreviewKeyEvent {
                         detectRemote(it.nativeKeyEvent)
                         false
-                    }, color = Background) {
+                    }, color = colors.background) {
                         when (val current = session) {
                             is Session.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(Modifier.size(28.dp))
                             }
                             is Session.Login -> LoginScreen(tv, current, model::login)
                             is Session.RestoreFailed -> RestoreScreen(tv, current, model::restore, model::signOut)
-                            is Session.Ready -> LibraryScreen(tv, window, current, model::signOut)
+                            is Session.Ready -> LibraryScreen(tv, window, current, theme, {
+                                theme = it
+                                appearance.theme = it
+                            }, model::signOut)
                         }
                     }
                 }
@@ -96,22 +125,57 @@ internal fun Action(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    selected: Boolean = false
+    selected: Boolean = false,
+    category: Boolean = false
 ) {
+    CompactAction(tv, onClick, modifier, enabled, selected, category) {
+        val style = MaterialTheme.typography.labelMedium.copy(fontSize = if (tv) 13.sp else 12.sp)
+        if (tv) TvText(label, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        else Text(label, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+internal fun SettingsAction(tv: Boolean, onClick: () -> Unit) {
+    CompactAction(tv, onClick, Modifier, true, false, false, icon = true) {
+        Icon(
+            Icons.Default.Settings, contentDescription = "Impostazioni", modifier = Modifier.size(19.dp),
+            tint = if (tv) TvContentColor.current else LocalContentColor.current
+        )
+    }
+}
+
+@Composable
+private fun CompactAction(
+    tv: Boolean, onClick: () -> Unit, modifier: Modifier, enabled: Boolean, selected: Boolean,
+    category: Boolean, icon: Boolean = false, content: @Composable () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(7.dp)
+    val container = when {
+        selected -> colors.primary
+        category -> colors.secondaryContainer
+        else -> colors.surface
+    }
+    val foreground = when {
+        selected -> colors.onPrimary
+        category -> colors.onSecondaryContainer
+        else -> colors.onSurface
+    }
+    val padding = PaddingValues(horizontal = if (icon) 10.dp else 13.dp, vertical = 6.dp)
     if (tv) {
         TvButton(onClick = onClick, modifier = modifier, enabled = enabled,
+            shape = TvButtonDefaults.shape(shape), contentPadding = padding,
             colors = TvButtonDefaults.colors(
-                containerColor = if (selected) Accent.copy(alpha = 0.22f) else SurfaceColor,
-                contentColor = Foreground,
-                focusedContainerColor = Accent,
-                focusedContentColor = Background
+                containerColor = container, contentColor = foreground,
+                focusedContainerColor = colors.primary, focusedContentColor = colors.onPrimary
             )) {
-            TvText(label, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.Unspecified)
+            content()
         }
     } else {
-        val colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors()
-        Button(onClick = onClick, modifier = modifier, enabled = enabled, colors = colors) {
-            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Button(onClick = onClick, modifier = modifier, enabled = enabled, shape = shape, contentPadding = padding,
+            colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = foreground)) {
+            content()
         }
     }
 }

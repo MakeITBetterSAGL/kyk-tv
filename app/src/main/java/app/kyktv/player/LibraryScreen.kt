@@ -1,10 +1,12 @@
 package app.kyktv.player
 
 import android.view.Window
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -21,10 +23,29 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.time.Duration.Companion.hours
+
+private enum class SettingsPage(val label: String) {
+    MENU("Impostazioni"), CATALOGS("Attivazione cataloghi"), CATEGORIES("Gestione categorie"),
+    DISPLAY("Visualizzazione"), REFRESH("Aggiornamento cataloghi")
+}
 
 @Composable
-internal fun LibraryScreen(tv: Boolean, window: Window, session: Session.Ready, signOut: () -> Unit) {
+internal fun LibraryScreen(
+    tv: Boolean, window: Window, session: Session.Ready, theme: AppTheme,
+    changeTheme: (AppTheme) -> Unit, signOut: () -> Unit
+) {
     val account = session.account
     val context = LocalContext.current
     val repository = remember { XtreamRepository() }
@@ -33,10 +54,18 @@ internal fun LibraryScreen(tv: Boolean, window: Window, session: Session.Ready, 
     val hidden = remember(prefs) { mutableStateMapOf(*CatalogSection.entries.map { it to prefs.hidden(it) }.toTypedArray()) }
     val enabled = remember(prefs) { mutableStateMapOf(*CatalogSection.entries.map { it to prefs.enabled(it) }.toTypedArray()) }
     var showNumbers by remember(prefs) { mutableStateOf(prefs.showChannelNumbers) }
+    var categoryLayout by remember(prefs) { mutableStateOf(prefs.categoryLayout) }
+    var refreshInterval by remember(prefs) { mutableStateOf(prefs.refreshInterval) }
+    var refreshing by remember(account) { mutableStateOf(false) }
+    var refreshMessage by remember(account) { mutableStateOf<String?>(null) }
+    var lastRefresh by remember(account) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    val locks = remember(account) { CatalogSection.entries.associateWith { Mutex() } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val scope = rememberCoroutineScope()
     val catalogs = remember(account, session.catalog) { mutableStateMapOf(CatalogSection.LIVE to Result.success(session.catalog)) }
     val seriesDetails = remember(account) { mutableStateMapOf<Long, Result<List<Season>>>() }
     var section by rememberSaveable { mutableStateOf(CatalogSection.LIVE) }
-    var settings by rememberSaveable { mutableStateOf(false) }
+    var settings by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     var settingsSection by rememberSaveable { mutableStateOf(CatalogSection.LIVE) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var seriesId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -48,15 +77,51 @@ internal fun LibraryScreen(tv: Boolean, window: Window, session: Session.Ready, 
     var returnEpisode by rememberSaveable { mutableStateOf<Long?>(null) }
     var confirmSignOut by remember { mutableStateOf(false) }
     val activeSection = if (enabled[section] == true) section else CatalogSection.LIVE
-    val requestedSection = if (settings) settingsSection else activeSection
+    val requestedSection = if (settings == SettingsPage.CATEGORIES) settingsSection else activeSection
     val catalogResult = catalogs[requestedSection]
     val series = catalogs[CatalogSection.SERIES]?.getOrNull()?.channels?.firstOrNull { it.id == seriesId }
     val seasonResult = seriesId?.let { seriesDetails[it] }
 
-    LaunchedEffect(requestedSection, catalogResult, enabled[requestedSection]) {
-        if (catalogResult == null && enabled[requestedSection] == true) {
-            catalogs[requestedSection] = loadResult { repository.catalog(account, requestedSection) }
+    suspend fun loadCatalog(item: CatalogSection, refresh: Boolean): Boolean = locks.getValue(item).withLock {
+        if (enabled[item] != true || (!refresh && catalogs[item] != null)) return@withLock true
+        val result = loadResult { repository.catalog(account, item) }
+        if (enabled[item] == true && (result.isSuccess || catalogs[item]?.isSuccess != true)) {
+            catalogs[item] = result
         }
+        result.isSuccess
+    }
+    suspend fun refreshCatalogs() {
+        if (refreshing) return
+        refreshing = true
+        refreshMessage = null
+        try {
+            val results = coroutineScope {
+                CatalogSection.entries.filter { enabled[it] == true }
+                    .map { item -> async { loadCatalog(item, refresh = true) } }.awaitAll()
+            }
+            refreshMessage = if (results.all { it }) "Cataloghi aggiornati."
+                else "Alcuni cataloghi non sono stati aggiornati. Puoi riprovare."
+            if (enabled[CatalogSection.SERIES] == true) seriesDetails.clear()
+            lastRefresh = SystemClock.elapsedRealtime()
+        } finally {
+            refreshing = false
+        }
+    }
+
+    LaunchedEffect(requestedSection, catalogResult, enabled[requestedSection]) {
+        if (catalogResult == null) loadCatalog(requestedSection, refresh = false)
+    }
+    LaunchedEffect(lifecycle, refreshInterval, lastRefresh) {
+        if (refreshInterval == RefreshInterval.MANUAL) return@LaunchedEffect
+        val interval = refreshInterval.intervalHours.hours.inWholeMilliseconds
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            delay((lastRefresh + interval - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+            refreshCatalogs()
+        }
+    }
+    LaunchedEffect(catalogs[activeSection], activeSection, category) {
+        val current = catalogs[activeSection]?.getOrNull() ?: return@LaunchedEffect
+        if (category != null && current.categories.none { it.id == category }) category = null
     }
     LaunchedEffect(seriesId, seasonResult) {
         val id = seriesId
@@ -65,10 +130,11 @@ internal fun LibraryScreen(tv: Boolean, window: Window, session: Session.Ready, 
         }
     }
 
-    BackHandler(playback != null || settings || seriesId != null || category != null) {
+    BackHandler(playback != null || settings != null || seriesId != null || category != null) {
         when {
             playback != null -> playback = null
-            settings -> settings = false
+            settings == SettingsPage.MENU -> settings = null
+            settings != null -> settings = SettingsPage.MENU
             seriesId != null -> seriesId = null
             else -> {
                 returnItem = null
@@ -81,10 +147,18 @@ internal fun LibraryScreen(tv: Boolean, window: Window, session: Session.Ready, 
         return
     }
 
-    if (settings) {
+    settings?.let { page ->
         LibrarySettings(
-            tv, settingsSection, { settingsSection = it }, catalogResult,
+            tv, page, { settings = it }, settingsSection, { settingsSection = it }, catalogResult,
             hidden[settingsSection].orEmpty(), showNumbers, enabled,
+            theme, changeTheme, categoryLayout, {
+                categoryLayout = it
+                prefs.categoryLayout = it
+            }, refreshInterval, {
+                refreshInterval = it
+                prefs.refreshInterval = it
+            }, refreshing, refreshMessage,
+            refreshNow = { scope.launch { refreshCatalogs() } },
             onToggleNumbers = {
                 showNumbers = !showNumbers
                 prefs.showChannelNumbers = showNumbers
@@ -111,7 +185,7 @@ internal fun LibraryScreen(tv: Boolean, window: Window, session: Session.Ready, 
                 }
             },
             retry = { catalogs.remove(settingsSection) },
-            close = { settings = false },
+            close = { settings = if (page == SettingsPage.MENU) null else SettingsPage.MENU },
             signOut = { confirmSignOut = true }
         )
         if (confirmSignOut) {
@@ -162,12 +236,13 @@ internal fun LibraryScreen(tv: Boolean, window: Window, session: Session.Ready, 
             },
             credentialsSaved = session.credentialsSaved,
             showNumbers = showNumbers,
+            categoryLayout = categoryLayout,
             returnItem = returnItem,
             onReturnFocus = { returnItem = null },
             retry = { catalogs.remove(activeSection) },
             settings = {
                 settingsSection = activeSection
-                settings = true
+                settings = SettingsPage.MENU
             },
             open = { item ->
                 val id = requireNotNull(item.id)
@@ -201,6 +276,7 @@ private fun CatalogScreen(
     onCategory: (String?) -> Unit,
     credentialsSaved: Boolean,
     showNumbers: Boolean,
+    categoryLayout: CategoryLayout,
     returnItem: Long?,
     onReturnFocus: () -> Unit,
     retry: () -> Unit,
@@ -216,56 +292,36 @@ private fun CatalogScreen(
         catalog?.channels.orEmpty().filter { it.categoryId !in hidden && (category == null || it.categoryId == category) }
     }
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
-        val sidebar = tv || maxWidth >= 760.dp
-        Column(Modifier.fillMaxSize().padding(horizontal = gutter), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionHeader(tv, section, visibleSections, initial, onSection, "Impostazioni", settings)
+        val categoryWidth = ((maxWidth - gutter * 2) * 0.36f).coerceAtMost(if (tv) 208.dp else 180.dp)
+        Column(Modifier.fillMaxSize().padding(horizontal = gutter), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SectionHeader(tv, section, visibleSections, initial, onSection, settings)
             if (!credentialsSaved) Text("Impossibile salvare le credenziali su questo dispositivo.")
             if (catalog == null) {
                 CatalogStatus(tv, result, "Impossibile caricare il catalogo.", retry)
                 return@Column
             }
-            if (!sidebar) {
-                var expanded by remember { mutableStateOf(false) }
-                val current = categories.firstOrNull { it.id == category }?.name ?: "Tutte le categorie"
-                Box {
-                    Action(current, false, { expanded = true })
-                    DropdownMenu(expanded, { expanded = false }, Modifier.heightIn(max = 360.dp)) {
-                        DropdownMenuItem({ Text("Tutte le categorie") }, onClick = {
-                            expanded = false
-                            onCategory(null)
-                        })
-                        categories.forEach { item ->
-                            DropdownMenuItem({ Text(item.name.orEmpty()) }, onClick = {
-                                expanded = false
-                                onCategory(item.id)
-                            })
-                        }
+            if (categoryLayout == CategoryLayout.TOP) {
+                LazyRow(
+                    Modifier.fillMaxWidth().focusGroup(),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    item {
+                        CategoryAction(tv, "Tutte", category == null, Modifier, { onCategory(null) })
+                    }
+                    items(categories, key = { requireNotNull(it.id) }) { item ->
+                        CategoryAction(tv, item.name.orEmpty(), item.id == category,
+                            Modifier.widthIn(max = 220.dp), { onCategory(item.id) })
                     }
                 }
             }
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (sidebar) {
-                    LazyColumn(
-                        Modifier.width(if (tv) 216.dp else 180.dp).focusGroup(),
-                        contentPadding = PaddingValues(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        item {
-                            Action(if (category == null) "✓ Tutte le categorie" else "Tutte le categorie",
-                                tv, { onCategory(null) }, Modifier.fillMaxWidth(), selected = category == null)
-                        }
-                        items(categories, key = { requireNotNull(it.id) }) { item ->
-                            val label = if (category == item.id) "✓ ${item.name}" else item.name.orEmpty()
-                            Action(label, tv, { onCategory(item.id) }, Modifier.fillMaxWidth(), selected = category == item.id)
-                        }
-                    }
-                }
+            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (content.isEmpty()) {
-                    Text("Nessun contenuto in questa categoria.", Modifier.padding(12.dp))
+                    Text("Nessun contenuto in questa categoria.", Modifier.weight(1f).padding(12.dp))
                 } else {
                     key(category) {
                         LazyVerticalGrid(
-                            GridCells.Adaptive(if (tv) 190.dp else 150.dp),
+                            GridCells.Adaptive(if (tv) 170.dp else 135.dp),
                             Modifier.weight(1f),
                             contentPadding = PaddingValues(8.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -274,7 +330,7 @@ private fun CatalogScreen(
                             items(content, key = { requireNotNull(it.id) }) { item ->
                                 val shouldRestore = tv && item.id == returnItem
                                 Action(item.displayName(showNumbers && section == CatalogSection.LIVE), tv, { open(item) },
-                                    Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                                    Modifier.fillMaxWidth().heightIn(min = if (tv) 42.dp else 48.dp)
                                         .then(if (shouldRestore) Modifier.focusRequester(restore) else Modifier))
                                 if (shouldRestore) LaunchedEffect(item.id) {
                                     withFrameNanos {}
@@ -282,6 +338,21 @@ private fun CatalogScreen(
                                     onReturnFocus()
                                 }
                             }
+                        }
+                    }
+                }
+                if (categoryLayout == CategoryLayout.RIGHT) {
+                    LazyColumn(
+                        Modifier.width(categoryWidth).fillMaxHeight().focusGroup(),
+                        contentPadding = PaddingValues(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        item {
+                            CategoryAction(tv, "Tutte", category == null, Modifier.fillMaxWidth(), { onCategory(null) })
+                        }
+                        items(categories, key = { requireNotNull(it.id) }) { item ->
+                            CategoryAction(tv, item.name.orEmpty(), item.id == category,
+                                Modifier.fillMaxWidth(), { onCategory(item.id) })
                         }
                     }
                 }
@@ -298,14 +369,12 @@ private fun SectionHeader(
     sections: List<CatalogSection>,
     focus: FocusRequester,
     select: (CatalogSection) -> Unit,
-    actionLabel: String,
-    action: () -> Unit,
-    title: String = "KYK TV"
+    settings: () -> Unit
 ) {
     if (!tv) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            Action(actionLabel, false, action)
+            Text("KYK TV", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            SettingsAction(false, settings)
         }
     }
     Row(
@@ -320,20 +389,36 @@ private fun SectionHeader(
         }
         if (tv) {
             Spacer(Modifier.weight(1f))
-            Action(actionLabel, true, action)
+            SettingsAction(true, settings)
         }
     }
 }
 
 @Composable
+private fun CategoryAction(tv: Boolean, label: String, selected: Boolean, modifier: Modifier, select: () -> Unit) {
+    Action(if (selected) "✓ $label" else label, tv, select, modifier, selected = selected, category = true)
+}
+
+@Composable
 private fun LibrarySettings(
     tv: Boolean,
+    page: SettingsPage,
+    navigate: (SettingsPage) -> Unit,
     section: CatalogSection,
     select: (CatalogSection) -> Unit,
     catalog: Result<Catalog>?,
     hidden: Set<String>,
     showNumbers: Boolean,
     enabled: Map<CatalogSection, Boolean>,
+    theme: AppTheme,
+    changeTheme: (AppTheme) -> Unit,
+    layout: CategoryLayout,
+    changeLayout: (CategoryLayout) -> Unit,
+    interval: RefreshInterval,
+    changeInterval: (RefreshInterval) -> Unit,
+    refreshing: Boolean,
+    refreshMessage: String?,
+    refreshNow: () -> Unit,
     onToggleNumbers: () -> Unit,
     onToggleSection: (CatalogSection) -> Unit,
     onToggleCategory: (String) -> Unit,
@@ -341,42 +426,84 @@ private fun LibrarySettings(
     close: () -> Unit,
     signOut: () -> Unit
 ) {
-    val focus = remember { FocusRequester() }
+    val focus = remember(page) { FocusRequester() }
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = if (tv) 36.dp else 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (tv) Text("Impostazioni", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.headlineSmall)
-        SectionHeader(tv, section, CatalogSection.entries, focus, select, "Indietro", close, title = "Impostazioni")
-        LazyColumn(
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            item {
-                ToggleSetting(tv, "Mostra numero canale", showNumbers, onToggleNumbers)
-            }
-            items(listOf(CatalogSection.MOVIES, CatalogSection.SERIES)) { item ->
-                ToggleSetting(tv, "Catalogo ${item.label.lowercase()}", enabled[item] == true) { onToggleSection(item) }
-            }
-            item { Action("Esci dall’account", tv, signOut) }
-            item {
-                Text("Categorie · ${section.label}", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium)
-            }
-            when {
-                enabled[section] != true -> item { Text("Catalogo disattivato.") }
-                catalog?.getOrNull() == null -> item { CatalogStatus(tv, catalog, "Categorie non disponibili.", retry) }
-                else -> {
-                    val categories = catalog.getOrNull()?.categories.orEmpty()
-                    if (categories.isEmpty()) item { Text("Nessuna categoria disponibile.") }
-                    items(categories, key = { requireNotNull(it.id) }) { item ->
-                        val id = requireNotNull(item.id)
-                        ToggleSetting(tv, item.name.orEmpty(), id !in hidden) { onToggleCategory(id) }
+            Action("Indietro", tv, close, Modifier.focusRequester(focus))
+            Text(page.label, style = MaterialTheme.typography.titleMedium)
+        }
+        key(page) {
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                when (page) {
+                    SettingsPage.MENU -> {
+                        items(SettingsPage.entries.filter { it != SettingsPage.MENU }) { target ->
+                            Action(target.label, tv, { navigate(target) }, Modifier.fillMaxWidth())
+                        }
+                        item { Action("Esci dall’account", tv, signOut) }
+                    }
+                    SettingsPage.CATALOGS -> items(listOf(CatalogSection.MOVIES, CatalogSection.SERIES)) { item ->
+                        ToggleSetting(tv, item.label, enabled[item] == true) { onToggleSection(item) }
+                    }
+                    SettingsPage.CATEGORIES -> {
+                        item {
+                            Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CatalogSection.entries.forEach { item ->
+                                    CategoryAction(tv, item.label, section == item, Modifier, { select(item) })
+                                }
+                            }
+                        }
+                        when {
+                            enabled[section] != true -> item { Text("Catalogo disattivato.") }
+                            catalog?.getOrNull() == null -> item { CatalogStatus(tv, catalog, "Categorie non disponibili.", retry) }
+                            else -> {
+                                val categories = catalog.getOrNull()?.categories.orEmpty()
+                                if (categories.isEmpty()) item { Text("Nessuna categoria disponibile.") }
+                                items(categories, key = { requireNotNull(it.id) }) { item ->
+                                    val id = requireNotNull(item.id)
+                                    ToggleSetting(tv, item.name.orEmpty(), id !in hidden) { onToggleCategory(id) }
+                                }
+                            }
+                        }
+                    }
+                    SettingsPage.DISPLAY -> {
+                        item { ToggleSetting(tv, "Mostra numero canale", showNumbers, onToggleNumbers) }
+                        item { Text("Tema", style = MaterialTheme.typography.titleSmall) }
+                        items(AppTheme.entries) { option ->
+                            CategoryAction(tv, option.label, option == theme, Modifier.fillMaxWidth(), { changeTheme(option) })
+                        }
+                        item { Text("Posizione categorie", style = MaterialTheme.typography.titleSmall) }
+                        items(CategoryLayout.entries) { option ->
+                            CategoryAction(tv, option.label, option == layout, Modifier.fillMaxWidth(), { changeLayout(option) })
+                        }
+                    }
+                    SettingsPage.REFRESH -> {
+                        item {
+                            Text("L’aggiornamento automatico avviene mentre KYK TV è aperta.",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        items(RefreshInterval.entries) { option ->
+                            CategoryAction(tv, option.label, option == interval, Modifier.fillMaxWidth(), { changeInterval(option) })
+                        }
+                        item {
+                            Action(if (refreshing) "Aggiornamento in corso…" else "Aggiorna ora", tv,
+                                { if (!refreshing) refreshNow() }, Modifier.fillMaxWidth())
+                        }
+                        refreshMessage?.let { message -> item { Text(message, style = MaterialTheme.typography.bodySmall) } }
                     }
                 }
             }
         }
     }
-    LaunchedEffect(tv) { if (tv) focus.requestFocus() }
+    LaunchedEffect(tv, page) { if (tv) focus.requestFocus() }
 }
 
 @Composable

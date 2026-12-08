@@ -160,7 +160,7 @@ internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean,
         }
         if (failure) {
             Column(
-                Modifier.align(Alignment.Center).background(Background).padding(20.dp),
+                Modifier.align(Alignment.Center).background(MaterialTheme.colorScheme.surface).padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
