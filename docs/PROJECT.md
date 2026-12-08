@@ -1,0 +1,20 @@
+# KYK TV — v0.1.0
+
+## Scope
+Native Android phone and Android TV player with adaptive navigation, minimalist dark UI (#101113, accent #A7C7BD), Italian initial locale, and user-provided authorized Xtream-compatible accounts.
+
+## Architecture
+Kotlin, Jetpack Compose and TV Compose, Media3, Retrofit/OkHttp, Room, Android Keystore. Proposed application ID: app.kyktv.player. Proposed minimum API: 26.
+
+## Milestones
+1. Gradle project, adaptive navigation and CI debug APK.
+2. Xtream authentication and encrypted local credentials.
+3. Live categories, channel catalog and playback.
+4. EPG, favorites and remote-control testing.
+5. VOD and series in subsequent releases.
+
+## Security
+Never commit provider credentials or log credential-bearing URLs. Prefer HTTPS; any legacy HTTP support requires an explicit security decision. No bundled streams or proprietary backend.
+
+## Acceptance
+Successful CI build, installation on phone and TV, D-pad navigation, authentication and playback tested with an authorized provider. No implementation or build has yet been verified.
