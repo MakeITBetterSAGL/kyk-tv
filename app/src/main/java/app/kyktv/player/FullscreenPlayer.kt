@@ -1,5 +1,7 @@
 package app.kyktv.player
 
+import android.view.View
+import android.view.Window
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -14,6 +16,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -31,9 +36,13 @@ import androidx.media3.ui.PlayerView
 import okhttp3.OkHttpClient
 import java.io.IOException
 
+internal data class Playback(val title: String, val directory: String, val id: Long, val extension: String? = null) {
+    val live: Boolean get() = directory == "live"
+}
+
 @OptIn(UnstableApi::class)
 @Composable
-internal fun LivePlayer(account: Account, channel: Channel, tv: Boolean, close: () -> Unit) {
+internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean, window: Window, close: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val player = remember(context, account) {
@@ -58,15 +67,18 @@ internal fun LivePlayer(account: Account, channel: Channel, tv: Boolean, close: 
     var failure by remember { mutableStateOf(false) }
     var transportStream by remember { mutableStateOf(false) }
     var resumePlayback by remember { mutableStateOf(true) }
+    var controllerVisible by remember { mutableStateOf(false) }
     var view by remember { mutableStateOf<PlayerView?>(null) }
-    val backFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
 
     fun prepare() {
         failure = false
+        val extension = if (playback.live) {
+            if (transportStream) "ts" else "m3u8"
+        } else playback.extension
         val media = MediaItem.Builder()
-            .setUri(account.liveUrl(channel, transportStream).toString())
-        if (!transportStream) media.setMimeType(MimeTypes.APPLICATION_M3U8)
+            .setUri(account.streamUrl(playback.directory, playback.id, extension).toString())
+        if (extension.equals("m3u8", ignoreCase = true)) media.setMimeType(MimeTypes.APPLICATION_M3U8)
         player.setMediaItem(media.build())
         player.prepare()
         player.playWhenReady = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
@@ -100,43 +112,66 @@ internal fun LivePlayer(account: Account, channel: Channel, tv: Boolean, close: 
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(account, channel, transportStream) { prepare() }
-    LaunchedEffect(tv, failure) {
-        if (tv) (if (failure) retryFocus else backFocus).requestFocus()
+    DisposableEffect(window) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        val previousBehavior = controller.systemBarsBehavior
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            controller.systemBarsBehavior = previousBehavior
+        }
+    }
+    LaunchedEffect(account, playback, transportStream) { prepare() }
+    LaunchedEffect(tv, failure, view) {
+        if (tv && failure) retryFocus.requestFocus()
+        else if (tv) view?.requestFocus()
     }
 
-    Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().padding(if (tv) 24.dp else 8.dp)) {
-        Row(
-            Modifier.fillMaxWidth().padding(bottom = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Action("Canali", tv, close, Modifier.focusRequester(backFocus))
-            Text(channel.name.orEmpty(), style = MaterialTheme.typography.titleMedium)
+    Box(Modifier.fillMaxSize().background(Color.Black).keepScreenOnWhilePlaying(player)) {
+        AndroidView(
+            factory = { viewContext ->
+                PlayerView(viewContext).apply {
+                    this.player = player
+                    isFocusable = tv
+                    controllerShowTimeoutMs = 4_000
+                    setControllerVisibilityListener(PlayerView.ControllerVisibilityListener {
+                        controllerVisible = it == View.VISIBLE
+                    })
+                    view = this
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+            update = {
+                it.isFocusable = tv && !failure
+                it.useController = !failure
+            }
+        )
+        if (controllerVisible && !failure) {
+            Row(
+                Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = if (tv) 36.dp else 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!tv) Action("Indietro", false, close)
+                Text(playback.title, Modifier.background(Color.Black.copy(alpha = 0.75f)).padding(8.dp),
+                    color = Color.White, style = MaterialTheme.typography.titleMedium)
+            }
         }
-        Box(Modifier.fillMaxWidth().weight(1f).keepScreenOnWhilePlaying(player), contentAlignment = Alignment.Center) {
-            AndroidView(
-                factory = { viewContext ->
-                    PlayerView(viewContext).apply {
-                        this.player = player
-                        controllerAutoShow = !tv
-                        view = this
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-            if (failure) {
-                Column(
-                    Modifier.background(Background).padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("Impossibile riprodurre questo canale.")
-                    Action("Riprova", tv, { prepare() }, Modifier.focusRequester(retryFocus), selected = true)
+        if (failure) {
+            Column(
+                Modifier.align(Alignment.Center).background(Background).padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Impossibile riprodurre questo contenuto.")
+                Action("Riprova", tv, { prepare() }, Modifier.focusRequester(retryFocus), selected = true)
+                if (playback.live) {
                     Action(if (transportStream) "Usa HLS" else "Usa MPEG-TS", tv, {
                         transportStream = !transportStream
                     })
                 }
+                Action("Indietro", tv, close)
             }
         }
     }

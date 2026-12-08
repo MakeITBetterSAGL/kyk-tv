@@ -1,25 +1,20 @@
 package app.kyktv.player
 
+import android.app.UiModeManager
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -31,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Button as TvButton
+import androidx.tv.material3.ButtonDefaults as TvButtonDefaults
 import androidx.tv.material3.MaterialTheme as TvTheme
 import androidx.tv.material3.Text as TvText
 import androidx.tv.material3.darkColorScheme as tvDarkColorScheme
@@ -42,12 +38,23 @@ private val Accent = Color(0xFFA7C7BD)
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<SessionViewModel>()
+    private var usingRemote by mutableStateOf(false)
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_CENTER) {
+            usingRemote = true
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val tv = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        val television = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+            !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
         setContent {
+            val tv = television || usingRemote
             val session by model.session.collectAsStateWithLifecycle()
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Accent, onPrimary = Background, background = Background,
@@ -65,7 +72,7 @@ class MainActivity : ComponentActivity() {
                             }
                             is Session.Login -> LoginScreen(tv, current, model::login)
                             is Session.RestoreFailed -> RestoreScreen(tv, current, model::restore, model::signOut)
-                            is Session.Ready -> LiveScreen(tv, current, model::signOut)
+                            is Session.Ready -> LibraryScreen(tv, window, current, model::signOut)
                         }
                     }
                 }
@@ -84,7 +91,13 @@ internal fun Action(
     selected: Boolean = false
 ) {
     if (tv) {
-        TvButton(onClick = onClick, modifier = modifier, enabled = enabled) {
+        TvButton(onClick = onClick, modifier = modifier, enabled = enabled,
+            colors = TvButtonDefaults.colors(
+                containerColor = if (selected) Accent.copy(alpha = 0.22f) else SurfaceColor,
+                contentColor = Foreground,
+                focusedContainerColor = Accent,
+                focusedContentColor = Background
+            )) {
             TvText(label, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.Unspecified)
         }
     } else {
@@ -152,100 +165,4 @@ private fun RestoreScreen(tv: Boolean, session: Session.RestoreFailed, retry: ()
         }
     }
     LaunchedEffect(tv) { if (tv) focus.requestFocus() }
-}
-
-@Composable
-private fun LiveScreen(tv: Boolean, session: Session.Ready, signOut: () -> Unit) {
-    var category by rememberSaveable { mutableStateOf<String?>(null) }
-    var playingId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var categoryMenu by remember { mutableStateOf(false) }
-    var confirmSignOut by remember { mutableStateOf(false) }
-    val catalog = session.catalog
-    val channel = remember(playingId, catalog) { catalog.channels.firstOrNull { it.id == playingId } }
-    val channels = remember(category, catalog) {
-        if (category == null) catalog.channels else catalog.channels.filter { it.categoryId == category }
-    }
-    val focus = remember { FocusRequester() }
-    if (channel != null) {
-        BackHandler { playingId = null }
-        LivePlayer(session.account, channel, tv) { playingId = null }
-        return
-    }
-    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
-        val sidebar = tv || maxWidth >= 760.dp
-        val gutter = if (tv) 36.dp else 16.dp
-        Column(Modifier.fillMaxSize().padding(horizontal = gutter), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                Modifier.fillMaxWidth().padding(top = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("KYK TV · Diretta", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                Action("Esci", tv, { confirmSignOut = true })
-            }
-            if (!session.credentialsSaved) Text("Impossibile salvare le credenziali su questo dispositivo.")
-            if (!sidebar) {
-                Box {
-                    val label = catalog.categories.firstOrNull { it.id == category }?.name ?: "Tutti i canali"
-                    Action(label, false, { categoryMenu = true })
-                    DropdownMenu(categoryMenu, { categoryMenu = false }) {
-                        DropdownMenuItem(text = { Text("Tutti i canali") }, onClick = {
-                            category = null
-                            categoryMenu = false
-                        })
-                        catalog.categories.forEach { item ->
-                            DropdownMenuItem(text = { Text(item.name.orEmpty()) }, onClick = {
-                                category = item.id
-                                categoryMenu = false
-                            })
-                        }
-                    }
-                }
-            }
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                if (sidebar) {
-                    LazyColumn(Modifier.width(if (tv) 218.dp else 180.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)) {
-                        item {
-                            Action(if (category == null) "✓ Tutti i canali" else "Tutti i canali",
-                                tv, { category = null }, Modifier.fillMaxWidth().focusRequester(focus),
-                                selected = category == null)
-                        }
-                        items(catalog.categories, key = { requireNotNull(it.id) }) { item ->
-                            val label = if (category == item.id) "✓ ${item.name}" else item.name.orEmpty()
-                            Action(label, tv, { category = item.id }, Modifier.fillMaxWidth(), selected = category == item.id)
-                        }
-                    }
-                }
-                if (channels.isEmpty()) {
-                    Text("Nessun canale in questa categoria.", Modifier.padding(12.dp))
-                } else {
-                    key(category) {
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(if (tv) 180.dp else 156.dp),
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(channels, key = { requireNotNull(it.id) }) { item ->
-                                Action(item.name.orEmpty(), tv, { playingId = item.id },
-                                    Modifier.fillMaxWidth().heightIn(min = 56.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    LaunchedEffect(tv) { if (tv) focus.requestFocus() }
-    if (confirmSignOut) {
-        AlertDialog(
-            onDismissRequest = { confirmSignOut = false },
-            title = { Text("Uscire dall’account?") },
-            text = { Text("Le credenziali salvate verranno rimosse da questo dispositivo.") },
-            confirmButton = { Action("Esci", tv, { confirmSignOut = false; signOut() }) },
-            dismissButton = { Action("Annulla", tv, { confirmSignOut = false }) }
-        )
-    }
 }
