@@ -111,9 +111,17 @@ private fun LoginScreen(tv: Boolean, session: Session.Login, login: (String, Str
             Text("Accedi al tuo account Xtream", style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
                 server, { server = it }, Modifier.fillMaxWidth().focusRequester(initialFocus),
-                enabled = !session.busy, singleLine = true, label = { Text("Indirizzo HTTPS") },
+                enabled = !session.busy, singleLine = true, label = { Text("Indirizzo del provider") },
+                placeholder = { Text("https:// oppure http://") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
             )
+            if (server.trimStart().startsWith("http://", ignoreCase = true)) {
+                Text(
+                    "Con HTTP, credenziali e video viaggiano senza cifratura.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
             OutlinedTextField(
                 username, { username = it }, Modifier.fillMaxWidth(),
                 enabled = !session.busy, singleLine = true, label = { Text("Nome utente") }

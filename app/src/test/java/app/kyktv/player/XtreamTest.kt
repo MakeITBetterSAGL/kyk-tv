@@ -13,9 +13,25 @@ import org.junit.Test
 
 class XtreamTest {
     @Test
-    fun rejectsInsecureAndAmbiguousProviderUrls() {
-        for (url in listOf("http://provider.example", "https://user@provider.example", "https://provider.example/?key=x")) {
+    fun rejectsUnsupportedAndAmbiguousProviderUrls() {
+        for (url in listOf("ftp://provider.example", "https://user@provider.example", "https://provider.example/?key=x")) {
             assertThrows(IllegalArgumentException::class.java) { Account.create(url, "user", "password") }
+        }
+    }
+
+    @Test
+    fun acceptsExplicitHttpProviderAndPreservesPortForPlayback() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"user_info":{"auth":1,"status":"Active"}}"""))
+            server.enqueue(MockResponse().setBody("""[{"category_id":7,"category_name":"Notizie"}]"""))
+            server.enqueue(MockResponse().setBody("""[{"stream_id":42,"name":"Canale","category_id":7}]"""))
+            val account = Account.create(server.url("/").toString(), "user", "password")
+            val channel = runBlocking { XtreamRepository().load(account) }.channels.single()
+            val liveUrl = account.liveUrl(channel, false)
+            assertEquals("http", liveUrl.scheme)
+            assertEquals(server.port, liveUrl.port)
+            assertEquals("/live/user/password/42.m3u8", liveUrl.encodedPath)
+            assertEquals(3, server.requestCount)
         }
     }
 

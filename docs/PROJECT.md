@@ -14,7 +14,7 @@ Kotlin, Jetpack Compose and TV Compose, Media3, Retrofit/OkHttp, Room, Android K
 5. VOD and series in subsequent releases.
 
 ## Security
-Never commit provider credentials or log credential-bearing URLs. Prefer HTTPS; any legacy HTTP support requires an explicit security decision. No bundled streams or proprietary backend.
+Never commit provider credentials or log credential-bearing URLs. Prefer HTTPS. Support HTTP when explicitly configured for a legacy provider and show the transport warning before sign-in. Keep HTTPS accounts on HTTPS, including media requests. No bundled streams or proprietary backend.
 
 ## Acceptance
 Successful CI build, installation on phone and TV, D-pad navigation, authentication and playback tested with an authorized provider. See the [README](../README.md) for the implemented scope and on-device test steps.

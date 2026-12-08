@@ -14,9 +14,9 @@ class Account private constructor(val server: HttpUrl, val username: String, val
         fun create(server: String, username: String, password: String): Account {
             val url = server.trim().toHttpUrlOrNull()
             require(
-                url != null && url.isHttps && url.username.isEmpty() && url.password.isEmpty()
+                url != null && url.username.isEmpty() && url.password.isEmpty()
                     && url.query == null && url.fragment == null
-            ) { "Inserisci un indirizzo HTTPS del provider." }
+            ) { "Inserisci l’indirizzo HTTP o HTTPS del provider." }
             require(username.isNotBlank() && password.isNotBlank()) { "Inserisci nome utente e password." }
             val baseUrl = if (url.encodedPath.endsWith('/')) url else url.newBuilder().addPathSegment("").build()
             return Account(baseUrl, username.trim(), password)

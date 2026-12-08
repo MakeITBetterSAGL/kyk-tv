@@ -1,6 +1,6 @@
 # KYK TV
 
-Player IPTV nativo per smartphone Android, Android TV e Google TV, con interfaccia in italiano. Richiede Android 8.0 o successivo e un account Xtream autorizzato con endpoint HTTPS.
+Player IPTV nativo per smartphone Android, Android TV e Google TV, con interfaccia in italiano. Richiede Android 8.0 o successivo e un account Xtream autorizzato con endpoint HTTP o HTTPS. Preferisci HTTPS se il provider lo offre. Con HTTP, credenziali e video viaggiano senza cifratura.
 
 ## APK debug
 

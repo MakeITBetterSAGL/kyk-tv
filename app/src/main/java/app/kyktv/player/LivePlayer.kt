@@ -29,16 +29,26 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import okhttp3.OkHttpClient
+import java.io.IOException
 
 @OptIn(UnstableApi::class)
 @Composable
 internal fun LivePlayer(account: Account, channel: Channel, tv: Boolean, close: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val player = remember(context) {
+    val player = remember(context, account) {
         // Media3 exceptions may include credential-bearing stream paths.
         Log.setLogLevel(Log.LOG_LEVEL_OFF)
-        val client = OkHttpClient.Builder().followSslRedirects(false).build()
+        val client = OkHttpClient.Builder()
+            .followSslRedirects(false)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                if (account.server.isHttps && !request.url.isHttps) {
+                    throw IOException("Un account HTTPS richiede risorse video HTTPS.")
+                }
+                chain.proceed(request)
+            }
+            .build()
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(client)))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
