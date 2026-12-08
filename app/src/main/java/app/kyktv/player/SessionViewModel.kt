@@ -13,7 +13,7 @@ import retrofit2.HttpException
 
 sealed interface Session {
     data class Login(val message: String? = null, val busy: Boolean = false) : Session
-    data class RestoreFailed(val message: String, val busy: Boolean = false) : Session
+    data class RestoreFailed(val message: String) : Session
     data class Ready(val account: Account, val catalog: Catalog, val credentialsSaved: Boolean) : Session
     data object Loading : Session
 }
@@ -73,8 +73,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun signOut() {
-        val previous = state.value
-        if (previous is Session.Loading || (previous as? Session.RestoreFailed)?.busy == true) return
+        if (state.value is Session.Loading) return
         state.value = Session.Loading
         viewModelScope.launch {
             try {

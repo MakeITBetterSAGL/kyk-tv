@@ -1,0 +1,152 @@
+package app.kyktv.player
+
+import androidx.annotation.OptIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.Log
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
+import okhttp3.OkHttpClient
+
+@OptIn(UnstableApi::class)
+@Composable
+internal fun LivePlayer(account: Account, channel: Channel, tv: Boolean, close: () -> Unit) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val player = remember(context) {
+        // Media3 exceptions may include credential-bearing stream paths.
+        Log.setLogLevel(Log.LOG_LEVEL_OFF)
+        val client = OkHttpClient.Builder().followSslRedirects(false).build()
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(client)))
+            .setAudioAttributes(AudioAttributes.DEFAULT, true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+    }
+    var failure by remember { mutableStateOf(false) }
+    var transportStream by remember { mutableStateOf(false) }
+    var resumePlayback by remember { mutableStateOf(true) }
+    var view by remember { mutableStateOf<PlayerView?>(null) }
+    val backFocus = remember { FocusRequester() }
+    val retryFocus = remember { FocusRequester() }
+
+    fun prepare() {
+        failure = false
+        val media = MediaItem.Builder()
+            .setUri(account.liveUrl(channel, transportStream).toString())
+        if (!transportStream) media.setMimeType(MimeTypes.APPLICATION_M3U8)
+        player.setMediaItem(media.build())
+        player.prepare()
+        player.playWhenReady = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+    }
+
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                failure = true
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            view?.player = null
+            player.removeListener(listener)
+            player.release()
+        }
+    }
+
+    DisposableEffect(lifecycle, player) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    resumePlayback = player.playWhenReady
+                    player.pause()
+                }
+                Lifecycle.Event.ON_START -> if (resumePlayback && !failure) player.play()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(account, channel, transportStream) { prepare() }
+    LaunchedEffect(tv, failure) {
+        if (tv) (if (failure) retryFocus else backFocus).requestFocus()
+    }
+
+    Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().padding(if (tv) 24.dp else 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Action("Canali", tv, close, Modifier.focusRequester(backFocus))
+            Text(channel.name.orEmpty(), style = MaterialTheme.typography.titleMedium)
+        }
+        Box(Modifier.fillMaxWidth().weight(1f).keepScreenOnWhilePlaying(player), contentAlignment = Alignment.Center) {
+            AndroidView(
+                factory = { viewContext ->
+                    PlayerView(viewContext).apply {
+                        this.player = player
+                        controllerAutoShow = !tv
+                        view = this
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+            if (failure) {
+                Column(
+                    Modifier.background(Background).padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Impossibile riprodurre questo canale.")
+                    Action("Riprova", tv, { prepare() }, Modifier.focusRequester(retryFocus), selected = true)
+                    Action(if (transportStream) "Usa HLS" else "Usa MPEG-TS", tv, {
+                        transportStream = !transportStream
+                    })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Modifier.keepScreenOnWhilePlaying(player: Player): Modifier {
+    val windowView = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(player, windowView) {
+        val initial = windowView.keepScreenOn
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                windowView.keepScreenOn = initial || isPlaying
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            player.removeListener(listener)
+            windowView.keepScreenOn = initial
+        }
+    }
+    return this
+}
