@@ -15,6 +15,7 @@ sealed interface Session {
     data class Login(val message: String? = null, val busy: Boolean = false) : Session
     data class RestoreFailed(val message: String) : Session
     data class Ready(val account: Account, val catalog: Catalog, val credentialsSaved: Boolean) : Session
+    data class ProviderEdit(val previous: Ready, val message: String? = null, val busy: Boolean = false) : Session
     data object Loading : Session
 }
 
@@ -83,6 +84,40 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                 throw error
             } catch (error: Exception) {
                 state.value = Session.RestoreFailed("Impossibile rimuovere l’account salvato. Riprova.")
+            }
+        }
+    }
+
+    fun editProvider() {
+        val current = state.value as? Session.Ready ?: return
+        state.value = Session.ProviderEdit(current)
+    }
+
+    fun cancelProviderEdit() {
+        val current = state.value as? Session.ProviderEdit ?: return
+        if (!current.busy) state.value = current.previous
+    }
+
+    fun saveProvider(server: String, username: String, password: String) {
+        val current = state.value as? Session.ProviderEdit ?: return
+        if (current.busy) return
+        val account = try {
+            Account.create(server, username, password)
+        } catch (error: IllegalArgumentException) {
+            state.value = current.copy(message = error.message)
+            return
+        }
+        state.value = current.copy(message = null, busy = true)
+        viewModelScope.launch {
+            try {
+                val catalog = repository.load(account)
+                val saved = withContext(Dispatchers.IO) { runCatching { store.save(account) }.isSuccess }
+                state.value = if (saved) Session.Ready(account, catalog, credentialsSaved = true)
+                    else current.copy(message = "Impossibile salvare il nuovo provider su questo dispositivo.")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                state.value = current.copy(message = providerMessage(error))
             }
         }
     }

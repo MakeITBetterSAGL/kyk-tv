@@ -4,6 +4,8 @@ import android.view.Window
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -21,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -38,13 +42,14 @@ import kotlin.time.Duration.Companion.hours
 
 private enum class SettingsPage(val label: String) {
     MENU("Impostazioni"), CATALOGS("Attivazione cataloghi"), CATEGORIES("Gestione categorie"),
-    DISPLAY("Visualizzazione"), REFRESH("Aggiornamento cataloghi")
+    DISPLAY("Visualizzazione"), REFRESH("Aggiornamento cataloghi"),
+    PROVIDER("Gestione provider Xtream"), PLAYBACK("Riproduzione")
 }
 
 @Composable
 internal fun LibraryScreen(
-    tv: Boolean, window: Window, session: Session.Ready, theme: AppTheme,
-    changeTheme: (AppTheme) -> Unit, signOut: () -> Unit
+    tv: Boolean, window: Window, session: Session.Ready, appearance: AppearancePreferences,
+    editProvider: () -> Unit, signOut: () -> Unit
 ) {
     val account = session.account
     val context = LocalContext.current
@@ -55,6 +60,8 @@ internal fun LibraryScreen(
     val enabled = remember(prefs) { mutableStateMapOf(*CatalogSection.entries.map { it to prefs.enabled(it) }.toTypedArray()) }
     var showNumbers by remember(prefs) { mutableStateOf(prefs.showChannelNumbers) }
     var categoryLayout by remember(prefs) { mutableStateOf(prefs.categoryLayout) }
+    var groupChannels by remember(prefs) { mutableStateOf(prefs.groupChannels) }
+    var quality by remember(prefs) { mutableStateOf(prefs.quality) }
     var refreshInterval by remember(prefs) { mutableStateOf(prefs.refreshInterval) }
     var refreshing by remember(account) { mutableStateOf(false) }
     var refreshMessage by remember(account) { mutableStateOf<String?>(null) }
@@ -68,10 +75,22 @@ internal fun LibraryScreen(
     var settings by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     var settingsSection by rememberSaveable { mutableStateOf(CatalogSection.LIVE) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
     var seriesId by rememberSaveable { mutableStateOf<Long?>(null) }
     var playback by rememberSaveable(stateSaver = listSaver<Playback?, Any>(
-        save = { it?.let { item -> listOf(item.title, item.directory, item.id, item.extension.orEmpty()) }.orEmpty() },
-        restore = { Playback(it[0] as String, it[1] as String, it[2] as Long, (it[3] as String).ifEmpty { null }) }
+        save = { it?.let { item -> listOf(item.title, item.directory, item.id, item.extension.orEmpty(),
+            item.preference.name, item.variants.joinToString(",") { "${it.id}:${it.quality.name}" }) }.orEmpty() },
+        restore = { saved ->
+            val variants = (saved.getOrNull(5) as? String).orEmpty().split(',').mapNotNull { value ->
+                val id = value.substringBefore(':').toLongOrNull() ?: return@mapNotNull null
+                val variant = ChannelQuality.entries.firstOrNull { it.name == value.substringAfter(':') } ?: return@mapNotNull null
+                StreamVariant(id, variant)
+            }
+            Playback(saved[0] as String, saved[1] as String, saved[2] as Long,
+                (saved[3] as String).ifEmpty { null }, variants,
+                ChannelQuality.entries.firstOrNull { it.name == saved.getOrNull(4) } ?: ChannelQuality.AUTO)
+        }
     )) { mutableStateOf<Playback?>(null) }
     var returnItem by rememberSaveable { mutableStateOf<Long?>(null) }
     var returnEpisode by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -81,6 +100,22 @@ internal fun LibraryScreen(
     val catalogResult = catalogs[requestedSection]
     val series = catalogs[CatalogSection.SERIES]?.getOrNull()?.channels?.firstOrNull { it.id == seriesId }
     val seasonResult = seriesId?.let { seriesDetails[it] }
+    val liveCatalog = catalogs[CatalogSection.LIVE]?.getOrNull()
+    val groups = remember(liveCatalog, groupChannels, activeSection, hidden[activeSection], category, query.isBlank()) {
+        if (!groupChannels || activeSection != CatalogSection.LIVE) emptyMap()
+        else groupLiveChannels(liveCatalog?.channels.orEmpty().filter {
+            it.categoryId !in hidden[activeSection].orEmpty() && (query.isNotBlank() || category == null || it.categoryId == category)
+        })
+    }
+
+    fun setHiddenCategories(ids: Set<String>) {
+        hidden[settingsSection] = ids
+        prefs.setHidden(settingsSection, ids)
+        if (section == settingsSection && category in ids) {
+            category = null
+            returnItem = null
+        }
+    }
 
     suspend fun loadCatalog(item: CatalogSection, refresh: Boolean): Boolean = locks.getValue(item).withLock {
         if (enabled[item] != true || (!refresh && catalogs[item] != null)) return@withLock true
@@ -130,12 +165,16 @@ internal fun LibraryScreen(
         }
     }
 
-    BackHandler(playback != null || settings != null || seriesId != null || category != null) {
+    BackHandler(playback != null || settings != null || seriesId != null || searching || category != null) {
         when {
             playback != null -> playback = null
             settings == SettingsPage.MENU -> settings = null
             settings != null -> settings = SettingsPage.MENU
             seriesId != null -> seriesId = null
+            searching -> {
+                searching = false
+                query = ""
+            }
             else -> {
                 returnItem = null
                 category = null
@@ -151,13 +190,25 @@ internal fun LibraryScreen(
         LibrarySettings(
             tv, page, { settings = it }, settingsSection, { settingsSection = it }, catalogResult,
             hidden[settingsSection].orEmpty(), showNumbers, enabled,
-            theme, changeTheme, categoryLayout, {
+            appearance, categoryLayout, {
                 categoryLayout = it
                 prefs.categoryLayout = it
             }, refreshInterval, {
                 refreshInterval = it
                 prefs.refreshInterval = it
             }, refreshing, refreshMessage,
+            account = account,
+            editProvider = editProvider,
+            grouped = groupChannels,
+            quality = quality,
+            toggleGrouping = {
+                groupChannels = !groupChannels
+                prefs.groupChannels = groupChannels
+            },
+            changeQuality = {
+                quality = it
+                prefs.quality = it
+            },
             refreshNow = { scope.launch { refreshCatalogs() } },
             onToggleNumbers = {
                 showNumbers = !showNumbers
@@ -177,12 +228,12 @@ internal fun LibraryScreen(
             onToggleCategory = { id ->
                 val previous = hidden[settingsSection].orEmpty()
                 val updated = if (id in previous) previous - id else previous + id
-                hidden[settingsSection] = updated
-                prefs.setHidden(settingsSection, updated)
-                if (section == settingsSection && category == id && id in updated) {
-                    category = null
-                    returnItem = null
-                }
+                setHiddenCategories(updated)
+            },
+            showAll = { setHiddenCategories(emptySet()) },
+            hideAll = {
+                setHiddenCategories(hidden[settingsSection].orEmpty() +
+                    catalogResult?.getOrNull()?.categories.orEmpty().mapNotNull { it.id })
             },
             retry = { catalogs.remove(settingsSection) },
             close = { settings = if (page == SettingsPage.MENU) null else SettingsPage.MENU },
@@ -237,6 +288,17 @@ internal fun LibraryScreen(
             credentialsSaved = session.credentialsSaved,
             showNumbers = showNumbers,
             categoryLayout = categoryLayout,
+            searching = searching,
+            query = query,
+            onQuery = {
+                query = it
+                returnItem = null
+            },
+            toggleSearch = {
+                searching = !searching
+                if (!searching) query = ""
+            },
+            groups = groups,
             returnItem = returnItem,
             onReturnFocus = { returnItem = null },
             retry = { catalogs.remove(activeSection) },
@@ -250,7 +312,10 @@ internal fun LibraryScreen(
                 when (activeSection) {
                     CatalogSection.LIVE -> {
                         val title = item.displayName(showNumbers)
-                        playback = Playback(title, "live", id)
+                        val variants = groups[id]?.variants.orEmpty().map {
+                            StreamVariant(requireNotNull(it.channel.id), it.quality)
+                        }
+                        playback = Playback(title, "live", id, variants = variants, preference = quality)
                     }
                     CatalogSection.MOVIES ->
                         playback = Playback(item.name.orEmpty(), "movie", id, item.extension)
@@ -277,6 +342,11 @@ private fun CatalogScreen(
     credentialsSaved: Boolean,
     showNumbers: Boolean,
     categoryLayout: CategoryLayout,
+    searching: Boolean,
+    query: String,
+    onQuery: (String) -> Unit,
+    toggleSearch: () -> Unit,
+    groups: Map<Long, ChannelGroup>,
     returnItem: Long?,
     onReturnFocus: () -> Unit,
     retry: () -> Unit,
@@ -285,16 +355,36 @@ private fun CatalogScreen(
 ) {
     val initial = remember { FocusRequester() }
     val restore = remember { FocusRequester() }
+    val searchFocus = remember { FocusRequester() }
     val gutter = if (tv) 36.dp else 16.dp
     val catalog = result?.getOrNull()
     val categories = remember(catalog, hidden) { catalog?.categories.orEmpty().filterNot { it.id in hidden } }
-    val content = remember(catalog, hidden, category) {
-        catalog?.channels.orEmpty().filter { it.categoryId !in hidden && (category == null || it.categoryId == category) }
+    val content = remember(catalog, hidden, category, query, groups) {
+        val groupedIds = groups.values.flatMap { group -> group.variants.mapNotNull { it.channel.id } }.toSet()
+        val term = query.trim()
+        catalog?.channels.orEmpty().mapNotNull { item ->
+            if (item.categoryId in hidden || (term.isEmpty() && category != null && item.categoryId != category)) {
+                return@mapNotNull null
+            }
+            val group = groups[item.id]
+            if (group == null && item.id in groupedIds) return@mapNotNull null
+            val matches = term.isEmpty() || item.matches(term) || group?.display?.matches(term) == true ||
+                group?.variants?.any { it.channel.matches(term) } == true
+            if (matches) group?.display ?: item else null
+        }
     }
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val categoryWidth = ((maxWidth - gutter * 2) * 0.36f).coerceAtMost(if (tv) 208.dp else 180.dp)
         Column(Modifier.fillMaxSize().padding(horizontal = gutter), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            SectionHeader(tv, section, visibleSections, initial, onSection, settings)
+            SectionHeader(tv, section, visibleSections, initial, onSection, toggleSearch, settings)
+            if (searching) {
+                OutlinedTextField(
+                    query, onQuery, Modifier.fillMaxWidth().focusRequester(searchFocus), singleLine = true,
+                    label = { Text("Cerca in ${section.label.lowercase()}") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    trailingIcon = { Action("Chiudi", tv, toggleSearch) }
+                )
+            }
             if (!credentialsSaved) Text("Impossibile salvare le credenziali su questo dispositivo.")
             if (catalog == null) {
                 CatalogStatus(tv, result, "Impossibile caricare il catalogo.", retry)
@@ -317,7 +407,8 @@ private fun CatalogScreen(
             }
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (content.isEmpty()) {
-                    Text("Nessun contenuto in questa categoria.", Modifier.weight(1f).padding(12.dp))
+                    Text(if (query.isNotBlank()) "Nessun risultato." else "Nessun contenuto in questa categoria.",
+                        Modifier.weight(1f).padding(12.dp))
                 } else {
                     key(category) {
                         LazyVerticalGrid(
@@ -359,7 +450,10 @@ private fun CatalogScreen(
             }
         }
     }
-    LaunchedEffect(tv) { if (tv) initial.requestFocus() }
+    LaunchedEffect(tv, searching) {
+        if (searching && returnItem == null) searchFocus.requestFocus()
+        else if (tv) initial.requestFocus()
+    }
 }
 
 @Composable
@@ -369,28 +463,26 @@ private fun SectionHeader(
     sections: List<CatalogSection>,
     focus: FocusRequester,
     select: (CatalogSection) -> Unit,
+    search: () -> Unit,
     settings: () -> Unit
 ) {
-    if (!tv) {
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("KYK TV", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            SettingsAction(false, settings)
-        }
-    }
     Row(
-        Modifier.fillMaxWidth().padding(top = if (tv) 12.dp else 0.dp).focusGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxWidth().padding(top = 6.dp).focusGroup(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        sections.forEach { item ->
-            val selected = section == item
-            Action(item.label, tv, { select(item) },
-                if (selected) Modifier.focusRequester(focus) else Modifier, selected = selected)
+        Text("KYK TV", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+        // The toolbar fits large type and narrow screens by allowing its tabs to scroll.
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            sections.forEach { item ->
+                val selected = section == item
+                Action(item.label, tv, { select(item) },
+                    if (selected) Modifier.focusRequester(focus) else Modifier, selected = selected)
+            }
         }
-        if (tv) {
-            Spacer(Modifier.weight(1f))
-            SettingsAction(true, settings)
-        }
+        SearchAction(tv, search)
+        SettingsAction(tv, settings)
     }
 }
 
@@ -410,18 +502,25 @@ private fun LibrarySettings(
     hidden: Set<String>,
     showNumbers: Boolean,
     enabled: Map<CatalogSection, Boolean>,
-    theme: AppTheme,
-    changeTheme: (AppTheme) -> Unit,
+    appearance: AppearancePreferences,
     layout: CategoryLayout,
     changeLayout: (CategoryLayout) -> Unit,
     interval: RefreshInterval,
     changeInterval: (RefreshInterval) -> Unit,
     refreshing: Boolean,
     refreshMessage: String?,
+    account: Account,
+    editProvider: () -> Unit,
+    grouped: Boolean,
+    quality: ChannelQuality,
+    toggleGrouping: () -> Unit,
+    changeQuality: (ChannelQuality) -> Unit,
     refreshNow: () -> Unit,
     onToggleNumbers: () -> Unit,
     onToggleSection: (CatalogSection) -> Unit,
     onToggleCategory: (String) -> Unit,
+    showAll: () -> Unit,
+    hideAll: () -> Unit,
     retry: () -> Unit,
     close: () -> Unit,
     signOut: () -> Unit
@@ -448,7 +547,6 @@ private fun LibrarySettings(
                         items(SettingsPage.entries.filter { it != SettingsPage.MENU }) { target ->
                             Action(target.label, tv, { navigate(target) }, Modifier.fillMaxWidth())
                         }
-                        item { Action("Esci dall’account", tv, signOut) }
                     }
                     SettingsPage.CATALOGS -> items(listOf(CatalogSection.MOVIES, CatalogSection.SERIES)) { item ->
                         ToggleSetting(tv, item.label, enabled[item] == true) { onToggleSection(item) }
@@ -467,6 +565,12 @@ private fun LibrarySettings(
                             else -> {
                                 val categories = catalog.getOrNull()?.categories.orEmpty()
                                 if (categories.isEmpty()) item { Text("Nessuna categoria disponibile.") }
+                                else item {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Action("Mostra tutte", tv, showAll, Modifier.weight(1f))
+                                        Action("Nascondi tutte", tv, hideAll, Modifier.weight(1f))
+                                    }
+                                }
                                 items(categories, key = { requireNotNull(it.id) }) { item ->
                                     val id = requireNotNull(item.id)
                                     ToggleSetting(tv, item.name.orEmpty(), id !in hidden) { onToggleCategory(id) }
@@ -478,7 +582,18 @@ private fun LibrarySettings(
                         item { ToggleSetting(tv, "Mostra numero canale", showNumbers, onToggleNumbers) }
                         item { Text("Tema", style = MaterialTheme.typography.titleSmall) }
                         items(AppTheme.entries) { option ->
-                            CategoryAction(tv, option.label, option == theme, Modifier.fillMaxWidth(), { changeTheme(option) })
+                            CategoryAction(tv, option.label, option == appearance.theme, Modifier.fillMaxWidth(),
+                                { appearance.theme = option })
+                        }
+                        item { Text("Colore del tema", style = MaterialTheme.typography.titleSmall) }
+                        items(ThemeColor.entries) { option ->
+                            CategoryAction(tv, option.label, option == appearance.color, Modifier.fillMaxWidth(),
+                                { appearance.color = option })
+                        }
+                        item { Text("Dimensioni interfaccia", style = MaterialTheme.typography.titleSmall) }
+                        items(InterfaceSize.entries) { option ->
+                            CategoryAction(tv, option.label, option == appearance.size, Modifier.fillMaxWidth(),
+                                { appearance.size = option })
                         }
                         item { Text("Posizione categorie", style = MaterialTheme.typography.titleSmall) }
                         items(CategoryLayout.entries) { option ->
@@ -498,6 +613,21 @@ private fun LibrarySettings(
                                 { if (!refreshing) refreshNow() }, Modifier.fillMaxWidth())
                         }
                         refreshMessage?.let { message -> item { Text(message, style = MaterialTheme.typography.bodySmall) } }
+                    }
+                    SettingsPage.PROVIDER -> {
+                        item { Text("Indirizzo del provider", style = MaterialTheme.typography.titleSmall) }
+                        item { Text(account.server.toString(), style = MaterialTheme.typography.bodySmall) }
+                        item { Text("Account · ${account.username}", style = MaterialTheme.typography.bodySmall) }
+                        item { Action("Modifica provider", tv, editProvider, Modifier.fillMaxWidth()) }
+                        item { Action("Rimuovi provider", tv, signOut, Modifier.fillMaxWidth()) }
+                    }
+                    SettingsPage.PLAYBACK -> {
+                        item { ToggleSetting(tv, "Raggruppa qualità dello stesso canale", grouped, toggleGrouping) }
+                        item { Text("Qualità predefinita della diretta", style = MaterialTheme.typography.titleSmall) }
+                        items(ChannelQuality.entries) { option ->
+                            CategoryAction(tv, option.label, option == quality, Modifier.fillMaxWidth(),
+                                { changeQuality(option) })
+                        }
                     }
                 }
             }
@@ -575,6 +705,9 @@ private fun CatalogStatus(tv: Boolean, state: Result<*>?, error: String, retry: 
 
 private fun Channel.displayName(showNumber: Boolean): String =
     if (showNumber && !number.isNullOrBlank() && number != "0") "$number · ${name.orEmpty()}" else name.orEmpty()
+
+private fun Channel.matches(query: String): Boolean =
+    name.orEmpty().contains(query, ignoreCase = true) || number == query
 
 private fun Episode.label(): String {
     val name = title?.takeIf { it.isNotBlank() }

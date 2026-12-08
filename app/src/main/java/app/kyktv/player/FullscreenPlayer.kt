@@ -2,6 +2,9 @@ package app.kyktv.player
 
 import android.view.View
 import android.view.Window
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -32,11 +35,18 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.BandwidthMeter
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.ui.PlayerView
 import okhttp3.OkHttpClient
 import java.io.IOException
 
-internal data class Playback(val title: String, val directory: String, val id: Long, val extension: String? = null) {
+internal data class StreamVariant(val id: Long, val quality: ChannelQuality)
+
+internal data class Playback(
+    val title: String, val directory: String, val id: Long, val extension: String? = null,
+    val variants: List<StreamVariant> = emptyList(), val preference: ChannelQuality = ChannelQuality.AUTO
+) {
     val live: Boolean get() = directory == "live"
 }
 
@@ -45,6 +55,11 @@ internal data class Playback(val title: String, val directory: String, val id: L
 internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean, window: Window, close: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val bandwidth = remember(context) { DefaultBandwidthMeter.getSingletonInstance(context) }
+    val qualities = remember(playback) { playback.variants.map { it.quality } }
+    var variantIndex by remember(playback) {
+        mutableIntStateOf(if (qualities.isEmpty()) -1 else preferredVariant(qualities, playback.preference, bandwidth.bitrateEstimate))
+    }
     val player = remember(context, account) {
         // Media3 exceptions may include credential-bearing stream paths.
         Log.setLogLevel(Log.LOG_LEVEL_OFF)
@@ -59,6 +74,7 @@ internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean,
             }
             .build()
         ExoPlayer.Builder(context)
+            .setBandwidthMeter(bandwidth)
             .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(client)))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
@@ -77,11 +93,44 @@ internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean,
             if (transportStream) "ts" else "m3u8"
         } else playback.extension
         val media = MediaItem.Builder()
-            .setUri(account.streamUrl(playback.directory, playback.id, extension).toString())
+            .setUri(account.streamUrl(playback.directory, playback.variants.getOrNull(variantIndex)?.id ?: playback.id, extension).toString())
+        if (playback.live) {
+            val height = when (playback.preference) {
+                ChannelQuality.SD -> 576
+                ChannelQuality.HD -> 720
+                ChannelQuality.FULL_HD -> 1080
+                ChannelQuality.UHD -> 2160
+                ChannelQuality.AUTO -> Int.MAX_VALUE
+            }
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setMaxVideoSize(Int.MAX_VALUE, height).build()
+        }
         if (extension.equals("m3u8", ignoreCase = true)) media.setMimeType(MimeTypes.APPLICATION_M3U8)
         player.setMediaItem(media.build())
         player.prepare()
         player.playWhenReady = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+    }
+
+    DisposableEffect(player, playback, bandwidth) {
+        var lastSwitch = SystemClock.elapsedRealtime()
+        var pendingIndex = -1
+        var samples = 0
+        val listener = BandwidthMeter.EventListener { _, bytes, estimate ->
+            if (playback.preference == ChannelQuality.AUTO && qualities.isNotEmpty() && bytes > 0
+                && player.playWhenReady && player.playbackState != Player.STATE_IDLE) {
+                val candidate = preferredVariant(qualities, ChannelQuality.AUTO, estimate * 4 / 5)
+                samples = if (pendingIndex == candidate) samples + 1 else 1
+                pendingIndex = candidate
+                val now = SystemClock.elapsedRealtime()
+                if (candidate != variantIndex && samples >= 3 && now - lastSwitch >= 20_000L) {
+                    variantIndex = candidate
+                    lastSwitch = now
+                    samples = 0
+                }
+            }
+        }
+        bandwidth.addEventListener(Handler(Looper.getMainLooper()), listener)
+        onDispose { bandwidth.removeEventListener(listener) }
     }
 
     DisposableEffect(player) {
@@ -122,7 +171,7 @@ internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean,
             controller.systemBarsBehavior = previousBehavior
         }
     }
-    LaunchedEffect(account, playback, transportStream) { prepare() }
+    LaunchedEffect(account, playback, transportStream, variantIndex) { prepare() }
     LaunchedEffect(tv, failure, view) {
         if (tv && failure) retryFocus.requestFocus()
         else if (tv) view?.requestFocus()
@@ -154,7 +203,9 @@ internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (!tv) Action("Indietro", false, close)
-                Text(playback.title, Modifier.background(Color.Black.copy(alpha = 0.75f)).padding(8.dp),
+                val qualityLabel = qualities.getOrNull(variantIndex)?.label
+                Text(listOfNotNull(playback.title, qualityLabel).joinToString(" · "),
+                    Modifier.background(Color.Black.copy(alpha = 0.75f)).padding(8.dp),
                     color = Color.White, style = MaterialTheme.typography.titleMedium)
             }
         }

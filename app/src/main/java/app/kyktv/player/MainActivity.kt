@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -25,10 +27,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Button as TvButton
@@ -68,21 +72,30 @@ class MainActivity : ComponentActivity() {
             val tv = television || usingRemote
             val session by model.session.collectAsStateWithLifecycle()
             val appearance = remember { AppearancePreferences(this) }
-            var theme by remember { mutableStateOf(appearance.theme) }
-            val dark = when (theme) {
+            val dark = when (appearance.theme) {
                 AppTheme.DARK -> true
                 AppTheme.LIGHT -> false
                 AppTheme.SYSTEM -> isSystemInDarkTheme()
             }
+            val (primary, categorySurface, categoryText) = when (appearance.color) {
+                ThemeColor.BLUE -> if (dark) Triple(Color(0xFFAEC6F2), Color(0xFF28364D), Color(0xFFDDE8FF))
+                    else Triple(Color(0xFF3F5E91), Color(0xFFDCE6F8), Color(0xFF263E61))
+                ThemeColor.GREEN -> if (dark) Triple(Accent, Color(0xFF293A35), Color(0xFFD4E7DF))
+                    else Triple(Color(0xFF356457), Color(0xFFD2E5DC), Color(0xFF203B32))
+                ThemeColor.YELLOW -> if (dark) Triple(Color(0xFFF2D792), Color(0xFF443A23), Color(0xFFF7E8BF))
+                    else Triple(Color(0xFF6C561D), Color(0xFFF4E7BD), Color(0xFF4E401A))
+                ThemeColor.PINK -> if (dark) Triple(Color(0xFFE9BCCD), Color(0xFF48303B), Color(0xFFF9DBE8))
+                    else Triple(Color(0xFF854B62), Color(0xFFF5DFE8), Color(0xFF623549))
+            }
             val colors = if (dark) darkColorScheme(
-                primary = Accent, onPrimary = Background, background = Background, surface = SurfaceColor,
+                primary = primary, onPrimary = Background, background = Background, surface = SurfaceColor,
                 onBackground = Foreground, onSurface = Foreground,
-                secondaryContainer = Color(0xFF293A35), onSecondaryContainer = Color(0xFFD4E7DF)
+                secondaryContainer = categorySurface, onSecondaryContainer = categoryText
             ) else lightColorScheme(
-                primary = Color(0xFF356457), onPrimary = Color.White,
+                primary = primary, onPrimary = Color.White,
                 background = Color(0xFFF5F6F3), surface = Color(0xFFE6EAE6),
                 onBackground = Color(0xFF18221E), onSurface = Color(0xFF18221E),
-                secondaryContainer = Color(0xFFD2E5DC), onSecondaryContainer = Color(0xFF203B32)
+                secondaryContainer = categorySurface, onSecondaryContainer = categoryText
             )
             LaunchedEffect(dark) {
                 enableEdgeToEdge(
@@ -90,26 +103,30 @@ class MainActivity : ComponentActivity() {
                     navigationBarStyle = androidx.activity.SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark }
                 )
             }
-            MaterialTheme(colorScheme = colors) {
-                TvTheme(colorScheme = tvDarkColorScheme(
-                    primary = colors.primary, onPrimary = colors.onPrimary, background = colors.background,
-                    onBackground = colors.onBackground, surface = colors.surface, onSurface = colors.onSurface,
-                    inverseSurface = colors.primary, inverseOnSurface = colors.onPrimary
-                )) {
-                    Surface(Modifier.fillMaxSize().onPreviewKeyEvent {
-                        detectRemote(it.nativeKeyEvent)
-                        false
-                    }, color = colors.background) {
-                        when (val current = session) {
-                            is Session.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(Modifier.size(28.dp))
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density * appearance.size.scale, density.fontScale)) {
+                MaterialTheme(colorScheme = colors) {
+                    TvTheme(colorScheme = tvDarkColorScheme(
+                        primary = colors.primary, onPrimary = colors.onPrimary, background = colors.background,
+                        onBackground = colors.onBackground, surface = colors.surface, onSurface = colors.onSurface,
+                        inverseSurface = colors.primary, inverseOnSurface = colors.onPrimary
+                    )) {
+                        Surface(Modifier.fillMaxSize().onPreviewKeyEvent {
+                            detectRemote(it.nativeKeyEvent)
+                            false
+                        }, color = colors.background) {
+                            when (val current = session) {
+                                is Session.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(Modifier.size(28.dp))
+                                }
+                                is Session.Login -> LoginScreen(tv, current, login = model::login)
+                                is Session.RestoreFailed -> RestoreScreen(tv, current, model::restore, model::signOut)
+                                is Session.Ready -> LibraryScreen(tv, window, current, appearance, model::editProvider, model::signOut)
+                                is Session.ProviderEdit -> LoginScreen(
+                                    tv, Session.Login(current.message, current.busy), current.previous.account,
+                                    model::cancelProviderEdit, model::saveProvider
+                                )
                             }
-                            is Session.Login -> LoginScreen(tv, current, model::login)
-                            is Session.RestoreFailed -> RestoreScreen(tv, current, model::restore, model::signOut)
-                            is Session.Ready -> LibraryScreen(tv, window, current, theme, {
-                                theme = it
-                                appearance.theme = it
-                            }, model::signOut)
                         }
                     }
                 }
@@ -137,9 +154,19 @@ internal fun Action(
 
 @Composable
 internal fun SettingsAction(tv: Boolean, onClick: () -> Unit) {
+    HeaderIcon(tv, Icons.Default.Settings, "Impostazioni", onClick)
+}
+
+@Composable
+internal fun SearchAction(tv: Boolean, onClick: () -> Unit) {
+    HeaderIcon(tv, Icons.Default.Search, "Cerca", onClick)
+}
+
+@Composable
+private fun HeaderIcon(tv: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     CompactAction(tv, onClick, Modifier, true, false, false, icon = true) {
         Icon(
-            Icons.Default.Settings, contentDescription = "Impostazioni", modifier = Modifier.size(19.dp),
+            icon, contentDescription = label, modifier = Modifier.size(19.dp),
             tint = if (tv) TvContentColor.current else LocalContentColor.current
         )
     }
@@ -181,9 +208,12 @@ private fun CompactAction(
 }
 
 @Composable
-private fun LoginScreen(tv: Boolean, session: Session.Login, login: (String, String, String) -> Unit) {
-    var server by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
+private fun LoginScreen(
+    tv: Boolean, session: Session.Login, existing: Account? = null, cancel: (() -> Unit)? = null,
+    login: (String, String, String) -> Unit
+) {
+    var server by remember { mutableStateOf(existing?.server?.toString().orEmpty()) }
+    var username by remember { mutableStateOf(existing?.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
     val initialFocus = remember { FocusRequester() }
     Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.Center) {
@@ -193,7 +223,8 @@ private fun LoginScreen(tv: Boolean, session: Session.Login, login: (String, Str
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("KYK TV", style = MaterialTheme.typography.displaySmall)
-            Text("Accedi al tuo account Xtream", style = MaterialTheme.typography.titleMedium)
+            Text(if (existing == null) "Accedi al tuo account Xtream" else "Modifica provider Xtream",
+                style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
                 server, { server = it }, Modifier.fillMaxWidth().focusRequester(initialFocus),
                 enabled = !session.busy, singleLine = true, label = { Text("Indirizzo del provider") },
@@ -218,11 +249,13 @@ private fun LoginScreen(tv: Boolean, session: Session.Login, login: (String, Str
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
             )
             session.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Action(if (session.busy) "Accesso in corso…" else "Accedi", tv,
+            Action(if (session.busy) "Verifica in corso…" else if (existing != null) "Verifica e salva" else "Accedi", tv,
                 { login(server, username, password) }, enabled = !session.busy, selected = true)
+            if (cancel != null) Action("Annulla", tv, cancel, enabled = !session.busy)
         }
     }
     LaunchedEffect(tv) { if (tv) initialFocus.requestFocus() }
+    if (cancel != null) BackHandler { if (!session.busy) cancel() }
 }
 
 @Composable
