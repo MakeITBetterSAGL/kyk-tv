@@ -9,7 +9,9 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -18,6 +20,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.media3.common.C
+import androidx.media3.common.Tracks
+import androidx.media3.common.TrackSelectionOverride
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -45,7 +51,8 @@ internal data class StreamVariant(val id: Long, val quality: ChannelQuality)
 
 internal data class Playback(
     val title: String, val directory: String, val id: Long, val extension: String? = null,
-    val variants: List<StreamVariant> = emptyList(), val preference: ChannelQuality = ChannelQuality.AUTO
+    val variants: List<StreamVariant> = emptyList(), val preference: ChannelQuality = ChannelQuality.AUTO,
+    val preferListedStream: Boolean = false
 ) {
     val live: Boolean get() = directory == "live"
 }
@@ -54,11 +61,20 @@ internal data class Playback(
 @Composable
 internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean, window: Window, close: () -> Unit) {
     val context = LocalContext.current
+    val language = LocalUiLanguage.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val bandwidth = remember(context) { DefaultBandwidthMeter.getSingletonInstance(context) }
     val qualities = remember(playback) { playback.variants.map { it.quality } }
+    var automatic by remember(playback) { mutableStateOf(playback.preference == ChannelQuality.AUTO && !playback.preferListedStream) }
+    var qualityChanged by remember(playback) { mutableStateOf(false) }
+    var qualityMenu by remember { mutableStateOf(false) }
+    var tracks by remember { mutableStateOf(Tracks.EMPTY) }
     var variantIndex by remember(playback) {
-        mutableIntStateOf(if (qualities.isEmpty()) -1 else preferredVariant(qualities, playback.preference, bandwidth.bitrateEstimate))
+        mutableIntStateOf(when {
+            qualities.isEmpty() -> -1
+            playback.preferListedStream -> playback.variants.indexOfFirst { it.id == playback.id }
+            else -> preferredVariant(qualities, playback.preference, bandwidth.bitrateEstimate)
+        })
     }
     val player = remember(context, account) {
         // Media3 exceptions may include credential-bearing stream paths.
@@ -94,7 +110,7 @@ internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean,
         } else playback.extension
         val media = MediaItem.Builder()
             .setUri(account.streamUrl(playback.directory, playback.variants.getOrNull(variantIndex)?.id ?: playback.id, extension).toString())
-        if (playback.live) {
+        if (playback.live && !qualityChanged) {
             val height = when (playback.preference) {
                 ChannelQuality.SD -> 576
                 ChannelQuality.HD -> 720
@@ -116,7 +132,7 @@ internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean,
         var pendingIndex = -1
         var samples = 0
         val listener = BandwidthMeter.EventListener { _, bytes, estimate ->
-            if (playback.preference == ChannelQuality.AUTO && qualities.isNotEmpty() && bytes > 0
+            if (automatic && qualities.isNotEmpty() && bytes > 0
                 && player.playWhenReady && player.playbackState != Player.STATE_IDLE) {
                 val candidate = preferredVariant(qualities, ChannelQuality.AUTO, estimate * 4 / 5)
                 samples = if (pendingIndex == candidate) samples + 1 else 1
@@ -135,6 +151,8 @@ internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean,
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            override fun onTracksChanged(value: Tracks) { tracks = value }
+
             override fun onPlayerError(error: PlaybackException) {
                 failure = true
             }
@@ -177,10 +195,33 @@ internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean,
         else if (tv) view?.requestFocus()
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black).keepScreenOnWhilePlaying(player)) {
+    val videoTracks = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { group ->
+        (0 until group.length).filter { group.isTrackSupported(it) && group.getTrackFormat(it).height > 0 }
+            .map { index -> Triple(group.getTrackFormat(index).height, group.mediaTrackGroup, index) }
+    }.distinctBy { it.first }.sortedBy { it.first }
+    val hasQuality = qualities.distinct().size > 1 || videoTracks.size > 1
+    val canOpenQuality by rememberUpdatedState(hasQuality)
+    fun openQuality() { if (hasQuality) qualityMenu = true }
+    Box(Modifier.fillMaxSize().background(Color.Black).keepScreenOnWhilePlaying(player).onPreviewKeyEvent {
+        val event = it.nativeKeyEvent
+        if (hasQuality && event.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
+            if (event.action == android.view.KeyEvent.ACTION_UP) openQuality()
+            true
+        } else false
+    }) {
         AndroidView(
             factory = { viewContext ->
-                PlayerView(viewContext).apply {
+                val configuration = android.content.res.Configuration(viewContext.resources.configuration)
+                configuration.setLocale(java.util.Locale.forLanguageTag(language.tag))
+                object : PlayerView(viewContext.createConfigurationContext(configuration)) {
+                    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+                        if (canOpenQuality && event.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
+                            if (event.action == android.view.KeyEvent.ACTION_UP) qualityMenu = true
+                            return true
+                        }
+                        return super.dispatchKeyEvent(event)
+                    }
+                }.apply {
                     this.player = player
                     isFocusable = tv
                     controllerShowTimeoutMs = 4_000
@@ -205,8 +246,9 @@ internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean,
                 if (!tv) Action("Indietro", false, close)
                 val qualityLabel = qualities.getOrNull(variantIndex)?.label
                 Text(listOfNotNull(playback.title, qualityLabel).joinToString(" · "),
-                    Modifier.background(Color.Black.copy(alpha = 0.75f)).padding(8.dp),
+                    Modifier.weight(1f).background(Color.Black.copy(alpha = 0.75f)).padding(8.dp),
                     color = Color.White, style = MaterialTheme.typography.titleMedium)
+                if (hasQuality) Action("Risoluzione", tv, { openQuality() })
             }
         }
         if (failure) {
@@ -225,6 +267,47 @@ internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean,
                 Action("Indietro", tv, close)
             }
         }
+    }
+    if (qualityMenu) {
+        val focus = remember { FocusRequester() }
+        AlertDialog(
+            onDismissRequest = { qualityMenu = false },
+            title = { Text("Risoluzione") },
+            text = {
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    Action("Automatica", tv, {
+                        qualityChanged = true
+                        automatic = true
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                            .clearOverridesOfType(C.TRACK_TYPE_VIDEO).setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE).build()
+                        if (qualities.isNotEmpty()) variantIndex = preferredVariant(qualities, ChannelQuality.AUTO, bandwidth.bitrateEstimate)
+                        qualityMenu = false
+                    }, Modifier.fillMaxWidth().focusRequester(focus), selected = automatic)
+                    playback.variants.withIndex().distinctBy { it.value.quality }.sortedBy { it.value.quality }.forEach { (index, stream) ->
+                        Action(stream.quality.label, tv, {
+                            qualityChanged = true
+                            automatic = false
+                            variantIndex = index
+                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                .clearOverridesOfType(C.TRACK_TYPE_VIDEO).setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE).build()
+                            qualityMenu = false
+                        }, Modifier.fillMaxWidth(), selected = !automatic && variantIndex == index)
+                    }
+                    if (videoTracks.size > 1) videoTracks.forEach { (height, group, index) ->
+                        Action("${height}p", tv, {
+                            qualityChanged = true
+                            automatic = false
+                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                                .setOverrideForType(TrackSelectionOverride(group, index)).build()
+                            qualityMenu = false
+                        }, Modifier.fillMaxWidth())
+                    }
+                }
+                LaunchedEffect(tv) { if (tv) focus.requestFocus() }
+            },
+            confirmButton = { Action("Chiudi", tv, { qualityMenu = false }) }
+        )
     }
 }
 

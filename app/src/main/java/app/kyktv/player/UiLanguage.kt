@@ -1,0 +1,147 @@
+package app.kyktv.player
+
+import androidx.compose.material3.Text as MaterialText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
+
+internal enum class UiLanguage(val label: String, val tag: String) {
+    IT("Italiano", "it"), EN("English", "en"), FR("Français", "fr"), DE("Deutsch", "de"), AF("Afrikaans", "af")
+}
+
+internal val LocalUiLanguage = staticCompositionLocalOf { UiLanguage.IT }
+
+@Composable
+internal fun ui(text: String): String = translate(text, LocalUiLanguage.current)
+
+private fun translate(text: String, language: UiLanguage): String {
+    if (language == UiLanguage.IT) return text
+    val index = language.ordinal - 1
+    translations[text]?.get(index)?.let { return it }
+    if (text.startsWith("✓ ")) return "✓ ${translate(text.drop(2), language)}"
+    for (prefix in listOf("Attivo · ", "Disattivo · ", "Stagione ", "Episodio ", "Cerca in ")) {
+        if (text.startsWith(prefix)) {
+            val word = prefix.trimEnd().removeSuffix(" ·")
+            val suffix = text.removePrefix(prefix)
+            val localizedSuffix = if (word == "Cerca in") translate(
+                suffix.replaceFirstChar { it.uppercase() }, language
+            ).lowercase() else translate(suffix, language)
+            return translate(word, language) + prefix.removePrefix(word) + localizedSuffix
+        }
+    }
+    return text
+}
+
+@Composable
+internal fun Text(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    style: TextStyle = androidx.compose.material3.LocalTextStyle.current,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip
+) {
+    MaterialText(ui(text), modifier, color = color, style = style, maxLines = maxLines, overflow = overflow)
+}
+
+private val translations = mapOf(
+    "Senza categoria" to listOf("Uncategorized", "Sans catégorie", "Ohne Kategorie", "Sonder kategorie"),
+    "Impostazioni" to listOf("Settings", "Paramètres", "Einstellungen", "Instellings"),
+    "Cerca" to listOf("Search", "Rechercher", "Suchen", "Soek"),
+    "Rimuovi dai preferiti" to listOf("Remove from favorites", "Retirer des favoris", "Aus Favoriten entfernen", "Verwyder uit gunstelinge"),
+    "Aggiungi ai preferiti" to listOf("Add to favorites", "Ajouter aux favoris", "Zu Favoriten hinzufügen", "Voeg by gunstelinge"),
+    "Preferiti" to listOf("Favorites", "Favoris", "Favoriten", "Gunstelinge"),
+    "Risoluzione" to listOf("Resolution", "Résolution", "Auflösung", "Resolusie"),
+    "Automatica" to listOf("Automatic", "Automatique", "Automatisch", "Outomaties"),
+    "Indietro" to listOf("Back", "Retour", "Zurück", "Terug"),
+    "Chiudi" to listOf("Close", "Fermer", "Schließen", "Maak toe"),
+    "Riprova" to listOf("Retry", "Réessayer", "Erneut versuchen", "Probeer weer"),
+    "Usa HLS" to listOf("Use HLS", "Utiliser HLS", "HLS verwenden", "Gebruik HLS"),
+    "Usa MPEG-TS" to listOf("Use MPEG-TS", "Utiliser MPEG-TS", "MPEG-TS verwenden", "Gebruik MPEG-TS"),
+    "Impossibile riprodurre questo contenuto." to listOf("Unable to play this content.", "Impossible de lire ce contenu.", "Dieser Inhalt kann nicht abgespielt werden.", "Kan nie hierdie inhoud speel nie."),
+    "Diretta" to listOf("Live", "Direct", "Live", "Regstreeks"),
+    "Film" to listOf("Movies", "Films", "Filme", "Rolprente"),
+    "Serie" to listOf("Series", "Séries", "Serien", "Reekse"),
+    "Tutte" to listOf("All", "Toutes", "Alle", "Almal"),
+    "Accedi al tuo account Xtream" to listOf("Sign in to your Xtream account", "Connectez-vous à votre compte Xtream", "Bei deinem Xtream-Konto anmelden", "Meld by jou Xtream-rekening aan"),
+    "Modifica provider Xtream" to listOf("Edit Xtream provider", "Modifier le fournisseur Xtream", "Xtream-Anbieter bearbeiten", "Wysig Xtream-verskaffer"),
+    "Indirizzo del provider" to listOf("Provider address", "Adresse du fournisseur", "Anbieteradresse", "Verskafferadres"),
+    "https:// oppure http://" to listOf("https:// or http://", "https:// ou http://", "https:// oder http://", "https:// of http://"),
+    "Con HTTP, credenziali e video viaggiano senza cifratura." to listOf("With HTTP, credentials and video are transmitted unencrypted.", "Avec HTTP, les identifiants et la vidéo sont transmis sans chiffrement.", "Bei HTTP werden Zugangsdaten und Video unverschlüsselt übertragen.", "Met HTTP word aanmeldbesonderhede en video ongeënkripteer gestuur."),
+    "Nome utente" to listOf("Username", "Nom d’utilisateur", "Benutzername", "Gebruikersnaam"),
+    "Password" to listOf("Password", "Mot de passe", "Passwort", "Wagwoord"),
+    "Verifica in corso…" to listOf("Checking…", "Vérification…", "Wird geprüft…", "Kontroleer tans…"),
+    "Verifica e salva" to listOf("Check and save", "Vérifier et enregistrer", "Prüfen und speichern", "Kontroleer en stoor"),
+    "Accedi" to listOf("Sign in", "Se connecter", "Anmelden", "Meld aan"),
+    "Annulla" to listOf("Cancel", "Annuler", "Abbrechen", "Kanselleer"),
+    "Account salvato" to listOf("Saved account", "Compte enregistré", "Gespeichertes Konto", "Gestoorde rekening"),
+    "Rimuovi account" to listOf("Remove account", "Supprimer le compte", "Konto entfernen", "Verwyder rekening"),
+    "Attivazione cataloghi" to listOf("Enable catalogs", "Activer les catalogues", "Kataloge aktivieren", "Aktiveer katalogusse"),
+    "Gestione categorie" to listOf("Manage categories", "Gérer les catégories", "Kategorien verwalten", "Bestuur kategorieë"),
+    "Visualizzazione" to listOf("Display", "Affichage", "Anzeige", "Vertoon"),
+    "Aggiornamento cataloghi" to listOf("Catalog refresh", "Mise à jour des catalogues", "Kataloge aktualisieren", "Katalogusverversing"),
+    "Gestione provider Xtream" to listOf("Manage Xtream provider", "Gérer le fournisseur Xtream", "Xtream-Anbieter verwalten", "Bestuur Xtream-verskaffer"),
+    "Riproduzione" to listOf("Playback", "Lecture", "Wiedergabe", "Terugspeel"),
+    "Cataloghi aggiornati." to listOf("Catalogs updated.", "Catalogues mis à jour.", "Kataloge aktualisiert.", "Katalogusse is bygewerk."),
+    "Alcuni cataloghi non sono stati aggiornati. Puoi riprovare." to listOf("Some catalogs failed to update. Try again.", "Certains catalogues n’ont pas été mis à jour. Réessayez.", "Einige Kataloge wurden nicht aktualisiert. Versuche es erneut.", "Sommige katalogusse kon nie bygewerk word nie. Probeer weer."),
+    "Uscire dall’account?" to listOf("Sign out?", "Se déconnecter ?", "Abmelden?", "Meld af?"),
+    "Le credenziali salvate verranno rimosse da questo dispositivo." to listOf("Saved credentials will be removed from this device.", "Les identifiants enregistrés seront supprimés de cet appareil.", "Gespeicherte Zugangsdaten werden von diesem Gerät entfernt.", "Gestoorde aanmeldbesonderhede sal van hierdie toestel verwyder word."),
+    "Esci" to listOf("Sign out", "Se déconnecter", "Abmelden", "Meld af"),
+    "Impossibile salvare le credenziali su questo dispositivo." to listOf("Unable to save credentials on this device.", "Impossible d’enregistrer les identifiants sur cet appareil.", "Zugangsdaten können auf diesem Gerät nicht gespeichert werden.", "Kan nie aanmeldbesonderhede op hierdie toestel stoor nie."),
+    "Impossibile caricare il catalogo." to listOf("Unable to load the catalog.", "Impossible de charger le catalogue.", "Katalog kann nicht geladen werden.", "Kan nie die katalogus laai nie."),
+    "Nessun risultato." to listOf("No results.", "Aucun résultat.", "Keine Ergebnisse.", "Geen resultate nie."),
+    "Nessun contenuto in questa categoria." to listOf("No content in this category.", "Aucun contenu dans cette catégorie.", "Keine Inhalte in dieser Kategorie.", "Geen inhoud in dié kategorie nie."),
+    "Catalogo disattivato." to listOf("Catalog disabled.", "Catalogue désactivé.", "Katalog deaktiviert.", "Katalogus afgeskakel."),
+    "Categorie non disponibili." to listOf("Categories unavailable.", "Catégories indisponibles.", "Kategorien nicht verfügbar.", "Kategorieë nie beskikbaar nie."),
+    "Nessuna categoria disponibile." to listOf("No categories available.", "Aucune catégorie disponible.", "Keine Kategorien verfügbar.", "Geen kategorieë beskikbaar nie."),
+    "Mostra tutte" to listOf("Show all", "Tout afficher", "Alle anzeigen", "Wys almal"),
+    "Nascondi tutte" to listOf("Hide all", "Tout masquer", "Alle ausblenden", "Versteek almal"),
+    "Mostra numero canale" to listOf("Show channel number", "Afficher le numéro de chaîne", "Sendernummer anzeigen", "Wys kanaalnommer"),
+    "Tema" to listOf("Theme", "Thème", "Design", "Tema"),
+    "Colore del tema" to listOf("Theme color", "Couleur du thème", "Designfarbe", "Temakleur"),
+    "Dimensioni interfaccia" to listOf("Interface size", "Taille de l’interface", "Oberflächengröße", "Koppelvlakgrootte"),
+    "Posizione categorie" to listOf("Category position", "Position des catégories", "Position der Kategorien", "Kategorieposisie"),
+    "L’aggiornamento automatico avviene mentre KYK TV è aperta." to listOf("Automatic updates run while KYK TV is open.", "La mise à jour automatique se fait quand KYK TV est ouverte.", "Automatische Aktualisierungen laufen, solange KYK TV geöffnet ist.", "Outomatiese opdaterings loop terwyl KYK TV oop is."),
+    "Aggiornamento in corso…" to listOf("Updating…", "Mise à jour…", "Wird aktualisiert…", "Werk tans by…"),
+    "Aggiorna ora" to listOf("Update now", "Mettre à jour", "Jetzt aktualisieren", "Werk nou by"),
+    "Modifica provider" to listOf("Edit provider", "Modifier le fournisseur", "Anbieter bearbeiten", "Wysig verskaffer"),
+    "Rimuovi provider" to listOf("Remove provider", "Supprimer le fournisseur", "Anbieter entfernen", "Verwyder verskaffer"),
+    "Raggruppa qualità dello stesso canale" to listOf("Group quality variants of the same channel", "Regrouper les qualités d’une même chaîne", "Qualitätsvarianten eines Senders gruppieren", "Groepeer gehaltevariante van dieselfde kanaal"),
+    "Qualità predefinita della diretta" to listOf("Default live quality", "Qualité par défaut du direct", "Standardqualität für Live-TV", "Verstekgehalte vir regstreekse TV"),
+    "Attivo" to listOf("On", "Activé", "Ein", "Aan"),
+    "Disattivo" to listOf("Off", "Désactivé", "Aus", "Af"),
+    "Impossibile caricare gli episodi." to listOf("Unable to load episodes.", "Impossible de charger les épisodes.", "Folgen können nicht geladen werden.", "Kan nie episodes laai nie."),
+    "Nessun episodio disponibile." to listOf("No episodes available.", "Aucun épisode disponible.", "Keine Folgen verfügbar.", "Geen episodes beskikbaar nie."),
+    "Stagione" to listOf("Season", "Saison", "Staffel", "Seisoen"),
+    "Episodio" to listOf("Episode", "Épisode", "Folge", "Episode"),
+    "Cerca in" to listOf("Search in", "Rechercher dans", "Suchen in", "Soek in"),
+    "Scuro" to listOf("Dark", "Sombre", "Dunkel", "Donker"),
+    "Chiaro" to listOf("Light", "Clair", "Hell", "Lig"),
+    "Sistema" to listOf("System", "Système", "System", "Stelsel"),
+    "Blu" to listOf("Blue", "Bleu", "Blau", "Blou"),
+    "Verde" to listOf("Green", "Vert", "Grün", "Groen"),
+    "Giallo" to listOf("Yellow", "Jaune", "Gelb", "Geel"),
+    "Rosa soft" to listOf("Soft pink", "Rose doux", "Zartrosa", "Sagte pienk"),
+    "Piccolo" to listOf("Small", "Petit", "Klein", "Klein"),
+    "Compatto" to listOf("Compact", "Compact", "Kompakt", "Kompak"),
+    "Normale" to listOf("Normal", "Normal", "Normal", "Normaal"),
+    "Grande" to listOf("Large", "Grand", "Groß", "Groot"),
+    "Orizzontali sopra" to listOf("Horizontal at the top", "Horizontales en haut", "Horizontal oben", "Horisontaal bo"),
+    "Verticali a destra" to listOf("Vertical on the right", "Verticales à droite", "Vertikal rechts", "Vertikaal regs"),
+    "Verticali a sinistra" to listOf("Vertical on the left", "Verticales à gauche", "Vertikal links", "Vertikaal links"),
+    "Solo manuale" to listOf("Manual only", "Manuel uniquement", "Nur manuell", "Slegs handmatig"),
+    "Ogni ora" to listOf("Every hour", "Toutes les heures", "Stündlich", "Elke uur"),
+    "Ogni 6 ore" to listOf("Every 6 hours", "Toutes les 6 heures", "Alle 6 Stunden", "Elke 6 uur"),
+    "Ogni 12 ore" to listOf("Every 12 hours", "Toutes les 12 heures", "Alle 12 Stunden", "Elke 12 uur"),
+    "Ogni 24 ore" to listOf("Every 24 hours", "Toutes les 24 heures", "Alle 24 Stunden", "Elke 24 uur"),
+    "Inserisci l’indirizzo HTTP o HTTPS del provider." to listOf("Enter the provider’s HTTP or HTTPS address.", "Saisissez l’adresse HTTP ou HTTPS du fournisseur.", "Gib die HTTP- oder HTTPS-Adresse des Anbieters ein.", "Voer die verskaffer se HTTP- of HTTPS-adres in."),
+    "Inserisci nome utente e password." to listOf("Enter your username and password.", "Saisissez votre nom d’utilisateur et votre mot de passe.", "Gib Benutzername und Passwort ein.", "Voer jou gebruikersnaam en wagwoord in."),
+    "Impossibile rimuovere l’account salvato. Riprova." to listOf("Unable to remove the saved account. Try again.", "Impossible de supprimer le compte enregistré. Réessayez.", "Gespeichertes Konto kann nicht entfernt werden. Versuche es erneut.", "Kan nie die gestoorde rekening verwyder nie. Probeer weer."),
+    "Impossibile salvare il nuovo provider su questo dispositivo." to listOf("Unable to save the new provider on this device.", "Impossible d’enregistrer le nouveau fournisseur sur cet appareil.", "Der neue Anbieter kann auf diesem Gerät nicht gespeichert werden.", "Kan nie die nuwe verskaffer op dié toestel stoor nie."),
+    "Accesso rifiutato. Controlla lo stato dell’account e le credenziali." to listOf("Sign-in rejected. Check the account status and credentials.", "Connexion refusée. Vérifiez l’état du compte et les identifiants.", "Anmeldung abgelehnt. Prüfe Kontostatus und Zugangsdaten.", "Aanmelding geweier. Kontroleer die rekeningstatus en aanmeldbesonderhede."),
+    "Impossibile caricare i canali. Controlla l’indirizzo del provider e la connessione." to listOf("Unable to load channels. Check the provider address and connection.", "Impossible de charger les chaînes. Vérifiez l’adresse du fournisseur et la connexion.", "Sender können nicht geladen werden. Prüfe Anbieteradresse und Verbindung.", "Kan nie kanale laai nie. Kontroleer die verskafferadres en verbinding."),
+    "Lingua" to listOf("Language", "Langue", "Sprache", "Taal")
+)

@@ -18,7 +18,7 @@ internal enum class InterfaceSize(val label: String, val scale: Float) {
 }
 
 internal enum class CategoryLayout(val label: String) {
-    TOP("Orizzontali sopra"), RIGHT("Verticali a destra")
+    TOP("Orizzontali sopra"), RIGHT("Verticali a destra"), LEFT("Verticali a sinistra")
 }
 
 internal enum class RefreshInterval(val label: String, val intervalHours: Long) {
@@ -37,6 +37,16 @@ internal class AppearancePreferences(context: Context) {
     private val currentSize = mutableStateOf(
         InterfaceSize.entries.firstOrNull { it.name == preferences.getString("size", null) } ?: InterfaceSize.NORMAL
     )
+    private val currentLanguage = mutableStateOf(
+        UiLanguage.entries.firstOrNull { it.tag == preferences.getString("language", null) } ?: UiLanguage.IT
+    )
+
+    var language: UiLanguage
+        get() = currentLanguage.value
+        set(value) {
+            currentLanguage.value = value
+            preferences.edit().putString("language", value.tag).apply()
+        }
 
     var theme: AppTheme
         get() = currentTheme.value
@@ -62,7 +72,7 @@ internal class AppearancePreferences(context: Context) {
 
 internal class LibraryPreferences(context: Context, account: Account) {
     private val preferences = context.getSharedPreferences("library", Context.MODE_PRIVATE)
-    private val accountKey = Base64.encodeToString(
+    val accountKey = Base64.encodeToString(
         MessageDigest.getInstance("SHA-256").digest(
             "${account.server}\n${account.username}".toByteArray(Charsets.UTF_8)
         ),

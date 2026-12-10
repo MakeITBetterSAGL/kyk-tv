@@ -5,6 +5,19 @@ import org.junit.Test
 
 class ChannelQualityTest {
     @Test
+    fun groupsSkySportWithoutMergingDifferentChannels() {
+        val groups = groupLiveChannels(listOf(
+            Channel(1, "IT: Sky Sport Uno HD", "league"),
+            Channel(2, "IT | FHD | SkySport Uno", "league"),
+            Channel(3, "IT - SKY SPORT UNO 4K HEVC", "ultra"),
+            Channel(4, "IT | Sky Sport 24 HD", "league"),
+            Channel(5, "IT: Sky Sport 24 FHD", "league")
+        ))
+        assertEquals(listOf(1L, 2L, 3L), groups.getValue(1L).variants.map { it.channel.id })
+        assertEquals(listOf(4L, 5L), groups.getValue(4L).variants.map { it.channel.id })
+    }
+
+    @Test
     fun groupsOnlyMatchingNamesWithDistinctRecognizedResolutions() {
         val groups = groupLiveChannels(listOf(
             Channel(1, "Notizie HD", "1"),

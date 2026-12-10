@@ -53,10 +53,13 @@ data class Channel(
     val name: String?,
     @SerializedName("category_id") val categoryId: String?,
     @SerializedName("container_extension") val extension: String? = null,
-    @SerializedName("num") val number: String? = null
+    @SerializedName("num") val number: String? = null,
+    @SerializedName("stream_icon") val logo: String? = null
 )
 
-data class Catalog(val categories: List<Category>, val channels: List<Channel>)
+data class Catalog(val categories: List<Category>, val channels: List<Channel>) {
+    val categoryIds: Set<String> by lazy { categories.mapNotNull { it.id }.toSet() }
+}
 
 enum class CatalogSection(val label: String, val categoriesAction: String, val itemsAction: String) {
     LIVE("Diretta", "get_live_categories", "get_live_streams"),

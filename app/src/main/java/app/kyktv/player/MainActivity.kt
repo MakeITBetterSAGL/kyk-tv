@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -104,7 +105,10 @@ class MainActivity : ComponentActivity() {
                 )
             }
             val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density * appearance.size.scale, density.fontScale)) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density * appearance.size.scale, density.fontScale),
+                LocalUiLanguage provides appearance.language
+            ) {
                 MaterialTheme(colorScheme = colors) {
                     TvTheme(colorScheme = tvDarkColorScheme(
                         primary = colors.primary, onPrimary = colors.onPrimary, background = colors.background,
@@ -147,7 +151,7 @@ internal fun Action(
 ) {
     CompactAction(tv, onClick, modifier, enabled, selected, category) {
         val style = MaterialTheme.typography.labelMedium.copy(fontSize = if (tv) 13.sp else 12.sp)
-        if (tv) TvText(label, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (tv) TvText(ui(label), style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
         else Text(label, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -163,17 +167,25 @@ internal fun SearchAction(tv: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
+internal fun FavoriteAction(tv: Boolean, favorite: Boolean, onClick: () -> Unit) {
+    CompactAction(tv, onClick, Modifier, true, favorite, false, icon = true) {
+        Icon(Icons.Default.Star, ui(if (favorite) "Rimuovi dai preferiti" else "Aggiungi ai preferiti"),
+            Modifier.size(17.dp), tint = if (tv) TvContentColor.current else LocalContentColor.current)
+    }
+}
+
+@Composable
 private fun HeaderIcon(tv: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     CompactAction(tv, onClick, Modifier, true, false, false, icon = true) {
         Icon(
-            icon, contentDescription = label, modifier = Modifier.size(19.dp),
+            icon, contentDescription = ui(label), modifier = Modifier.size(19.dp),
             tint = if (tv) TvContentColor.current else LocalContentColor.current
         )
     }
 }
 
 @Composable
-private fun CompactAction(
+internal fun CompactAction(
     tv: Boolean, onClick: () -> Unit, modifier: Modifier, enabled: Boolean, selected: Boolean,
     category: Boolean, icon: Boolean = false, content: @Composable () -> Unit
 ) {

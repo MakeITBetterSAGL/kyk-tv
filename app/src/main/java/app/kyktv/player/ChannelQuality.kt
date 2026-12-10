@@ -10,17 +10,31 @@ internal enum class ChannelQuality(val label: String, val minimumBitsPerSecond: 
 internal data class ChannelVariant(val channel: Channel, val quality: ChannelQuality)
 internal data class ChannelGroup(val display: Channel, val variants: List<ChannelVariant>)
 
-private val qualitySuffix = Regex(
-    """(?i)(?:[\s|_:/-]+|\s*[\[(]\s*)(FULL[\s-]*HD|UHD|4K|2160P?|FHD|1080[PI]?|HD|720P?|SD|576[PI]?|480[PI]?)\s*[\])]?$"""
+private const val QUALITY = "FULL[ -]*HD|UHD|4K|2160P?|FHD|1080[PI]?|HD|720P?|SD|576[PI]?|480[PI]?"
+private val qualitySuffix = Regex("(?i) (?:($QUALITY))(?: (?:HEVC|H265|H264|HDR|50FPS|60FPS|X265))*$")
+private val leadingQuality = Regex("(?i)^($QUALITY) ")
+private val separatedQuality = Regex(
+    "(?i)(?:[|:_(\\[/-]\\s*|\\s+)($QUALITY)(?=\\s*[:|_)/\\]-])"
 )
+private fun normalizedName(name: String) =
+    name.replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
 
 internal fun groupLiveChannels(channels: List<Channel>): Map<Long, ChannelGroup> {
     val candidates = channels.mapNotNull { channel ->
         val name = channel.name.orEmpty().trim()
-        val match = qualitySuffix.find(name) ?: return@mapNotNull null
-        val base = name.substring(0, match.range.first).trim()
+        val normalized = normalizedName(name)
+        val suffix = qualitySuffix.find(normalized)
+        val leading = leadingQuality.find(normalized)
+        val separated = separatedQuality.find(name)
+        val match = suffix ?: leading ?: separated
+        val base = when {
+            suffix != null -> normalized.substring(0, suffix.range.first).trim()
+            leading != null -> normalized.substring(leading.range.last + 1).trim()
+            separated != null -> normalizedName(name.removeRange(separated.groups[1]!!.range))
+            else -> normalized
+        }.replace(Regex("(?i)\\bSKYSPORT\\b"), "Sky Sport")
         if (base.isBlank()) return@mapNotNull null
-        val quality = when (match.groupValues[1].uppercase(Locale.ROOT).replace(Regex("[\\s-]+"), "")) {
+        val quality = when (match?.groupValues?.get(1)?.uppercase(Locale.ROOT)?.replace(Regex("[\\s-]+"), "")) {
             "UHD", "4K", "2160", "2160P" -> ChannelQuality.UHD
             "FULLHD", "FHD", "1080", "1080P", "1080I" -> ChannelQuality.FULL_HD
             "HD", "720", "720P" -> ChannelQuality.HD
@@ -33,7 +47,7 @@ internal fun groupLiveChannels(channels: List<Channel>): Map<Long, ChannelGroup>
         .associate { entries ->
             val first = entries.first()
             requireNotNull(first.second.id) to ChannelGroup(
-                first.second.copy(name = first.first),
+            first.second.copy(name = first.first, logo = entries.firstNotNullOfOrNull { it.second.logo?.takeIf(String::isNotBlank) }),
                 entries.map { ChannelVariant(it.second, it.third) }
             )
         }

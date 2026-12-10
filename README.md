@@ -4,7 +4,7 @@ Player IPTV nativo per smartphone Android, Android TV e Google TV, con interfacc
 
 ## APK debug
 
-Dalla scheda [Actions](https://github.com/MakeITBetterSAGL/kyk-tv/actions/workflows/android.yml), apri l’esecuzione riuscita del branch `develop` e scarica l’artefatto **KYK-TV-0.4.0-debug**. Estrai e installa `app-debug.apk`, oppure collegati al dispositivo via ADB:
+Dalla scheda [Actions](https://github.com/MakeITBetterSAGL/kyk-tv/actions/workflows/android.yml), apri l’esecuzione riuscita del branch `develop` e scarica l’artefatto **KYK-TV-0.5.0-debug**. Estrai e installa `app-debug.apk`, oppure collegati al dispositivo via ADB:
 
 ```sh
 adb install -r app-debug.apk
@@ -18,7 +18,12 @@ Per compilare in locale servono JDK 17 e Android SDK 35. Su Windows usa `gradlew
 
 L’APK locale si trova in `app/build/outputs/apk/debug/app-debug.apk`.
 
-## Versione 0.4.0
+## Versione 0.5.0
+
+- La Diretta apre la prima categoria visibile e mostra tre canali per riga. La stella aggiunge o rimuove un canale dai **Preferiti**, salvati sul dispositivo per account. I loghi vengono caricati se forniti da Xtream.
+- Durante la riproduzione, **Risoluzione** mostra le varianti del canale e le tracce video disponibili. Il tasto Menu del telecomando apre la stessa scelta sui dispositivi che lo supportano.
+- In **Visualizzazione** puoi posizionare le categorie a sinistra e scegliere italiano, inglese, francese, tedesco o afrikaans.
+- Il raggruppamento riconosce etichette come `IT | FHD | SkySport Uno` e `Sky Sport Uno 4K HEVC`, mantenendo separati i nomi di canale diversi.
 
 - Accesso Xtream e salvataggio locale cifrato con una chiave Android Keystore.
 - Cataloghi Diretta, Film e Serie. Film e Serie si caricano all’apertura delle rispettive schede, con stagioni ed episodi nella scheda della serie.
@@ -32,7 +37,7 @@ L’APK locale si trova in `app/build/outputs/apk/debug/app-debug.apk`.
 - Riproduzione a schermo intero. Tocca il video o usa il D-pad per far apparire i controlli. Per la diretta, in caso di errore, puoi ritentare o cambiare tra HLS e MPEG-TS.
 - Rimozione delle credenziali quando esci dall’account.
 
-La cache Room, i preferiti, l’EPG, la ricerca, la cronologia, «Continua a guardare», la riconnessione persistente e gli account multipli restano previsti per le prossime versioni.
+La cache dei cataloghi, l’EPG, la cronologia, «Continua a guardare», la riconnessione persistente e gli account multipli restano previsti per le prossime versioni.
 
 ## Prova su dispositivo
 
