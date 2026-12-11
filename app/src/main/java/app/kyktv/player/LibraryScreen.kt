@@ -1,5 +1,9 @@
 package app.kyktv.player
 
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.ColorFilter
+
 import android.view.Window
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
@@ -9,11 +13,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -52,11 +58,15 @@ import kotlin.time.Duration.Companion.hours
 
 private enum class SettingsPage(val label: String) {
     MENU("Impostazioni"), CATALOGS("Attivazione cataloghi"), CATEGORIES("Gestione categorie"),
-    DISPLAY("Visualizzazione"), REFRESH("Aggiornamento cataloghi"),
-    PROVIDER("Gestione provider Xtream"), PLAYBACK("Riproduzione"), EPG("Guida TV (EPG)"),
-    FILTERS("Nascondi canali per filtro")
+    POSITION("Posizione categorie"), DISPLAY("Visualizzazione"), LANGUAGE("Lingua"),
+    REFRESH("Aggiornamento cataloghi"), PROVIDER("Gestione provider"), PLAYBACK("Riproduzione"),
+    EPG("Guida TV (EPG)"), FILTERS("Filtri per nascondere i canali")
 }
 
+private enum class DisplayChoice(val label: String) {
+    THEME("Tema"), COLOR("Colore del tema"), INTERFACE_SIZE("Dimensione interfaccia"),
+    TEXT_SIZE("Dimensione caratteri"), LOGOS("Attivazione loghi canali"), FONT("Carattere dell’interfaccia")
+}
 private const val FAVORITES = "\u0000favorites"
 private const val UNCATEGORIZED = "\u0000uncategorized"
 private const val ALL_CATEGORIES = "\u0000all"
@@ -116,6 +126,7 @@ internal fun LibraryScreen(
     val seriesDetails = remember(account) { mutableStateMapOf<Long, Result<List<Season>>>() }
     var section by rememberSaveable { mutableStateOf(CatalogSection.LIVE) }
     var settings by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    var displayChoice by rememberSaveable { mutableStateOf<DisplayChoice?>(null) }
     var settingsSection by rememberSaveable { mutableStateOf(CatalogSection.LIVE) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -257,6 +268,7 @@ internal fun LibraryScreen(
     BackHandler(playback != null || settings != null || seriesId != null || searching || category != null) {
         when {
             playback != null -> playback = null
+            settings == SettingsPage.DISPLAY && displayChoice != null -> displayChoice = null
             settings == SettingsPage.MENU -> settings = null
             settings != null -> settings = SettingsPage.MENU
             seriesId != null -> seriesId = null
@@ -283,7 +295,8 @@ internal fun LibraryScreen(
 
     settings?.let { page ->
         LibrarySettings(
-            tv, page, { settings = it }, settingsSection, { settingsSection = it }, catalogResult,
+            tv, page, { settings = it; displayChoice = null }, displayChoice, { displayChoice = it },
+            settingsSection, { settingsSection = it }, catalogResult,
             hidden[settingsSection].orEmpty(), showNumbers, enabled,
             appearance, categoryLayout, {
                 categoryLayout = it
@@ -359,7 +372,10 @@ internal fun LibraryScreen(
                     available.orEmpty().mapNotNull { it.id })
             },
             retry = { catalogs.remove(settingsSection) },
-            close = { settings = if (page == SettingsPage.MENU) null else SettingsPage.MENU },
+            close = {
+                if (page == SettingsPage.DISPLAY && displayChoice != null) displayChoice = null
+                else settings = if (page == SettingsPage.MENU) null else SettingsPage.MENU
+            },
             signOut = { confirmSignOut = true }
         )
         if (confirmSignOut) {
@@ -501,6 +517,9 @@ private fun CatalogScreen(
     val restore = remember { FocusRequester() }
     val searchFocus = remember { FocusRequester() }
     val accordionFocus = remember { FocusRequester() }
+    val firstChannelFocus = remember { FocusRequester() }
+    var pendingHeader by remember { mutableStateOf<String?>(null) }
+    var pendingFirstChannel by remember { mutableStateOf(false) }
     val accordionState = rememberLazyGridState()
     var lastOpen by rememberSaveable { mutableStateOf<String?>(null) }
     val gutter = if (tv) 36.dp else 16.dp
@@ -536,15 +555,15 @@ private fun CatalogScreen(
             if (matches) group?.display ?: item else null
         }
     }
-    val tile: @Composable (Channel) -> Unit = { item ->
+    val tile: @Composable (Channel, Modifier) -> Unit = { item, extra ->
         val shouldRestore = tv && item.id == returnItem
         val focus = if (shouldRestore) Modifier.focusRequester(restore) else Modifier
         if (live) {
             val favorite = item.id in favorites || groups[item.id]?.variants?.any { it.channel.id in favorites } == true
-            LiveTile(item, tv, showNumbers, showLogos, favorite, logoLoader, providerUrl, focus,
+            LiveTile(item, tv, showNumbers, showLogos, favorite, logoLoader, providerUrl, focus.then(extra),
                 { open(item) }, { toggleFavorite(item) })
         } else {
-            Action(item.name.orEmpty(), tv, { open(item) }, Modifier.fillMaxWidth().heightIn(min = 48.dp).then(focus))
+            Action(item.name.orEmpty(), tv, { open(item) }, Modifier.fillMaxWidth().heightIn(min = 48.dp).then(focus).then(extra))
         }
         if (shouldRestore) LaunchedEffect(item.id) {
             withFrameNanos {}
@@ -599,19 +618,28 @@ private fun CatalogScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        headers.forEach { header ->
+                        headers.forEachIndexed { headerIndex, header ->
                             val id = requireNotNull(header.id)
                             val expanded = category == id
                             item(key = "category/$id", span = { GridItemSpan(maxLineSpan) }) {
-                                val focus = if (id == (category ?: lastOpen)) Modifier.focusRequester(accordionFocus) else Modifier
-                                CategoryAction(tv, header.name.orEmpty(), expanded, Modifier.fillMaxWidth().then(focus)) {
+                                val needsFocus = id == pendingHeader || (category == null && id == lastOpen)
+                                val focus = if (needsFocus) Modifier.focusRequester(accordionFocus) else Modifier
+                                val down = if (tv && expanded && content.isNotEmpty()) Modifier.onTvDown {
+                                    pendingFirstChannel = true
+                                    val firstId = content.first().id
+                                    val visible = accordionState.layoutInfo.visibleItemsInfo
+                                    if (visible.none { it.key == firstId }) accordionState.requestScrollToItem(headerIndex + 1)
+                                    true
+                                } else Modifier
+                                CategoryAction(tv, header.name.orEmpty(), expanded, Modifier.fillMaxWidth().then(focus).then(down)) {
                                     lastOpen = id
                                     onCategory(if (expanded) null else id)
                                 }
-                                if (tv && category == null && id == lastOpen) {
+                                if (tv && needsFocus) {
                                     LaunchedEffect(id) {
                                         withFrameNanos {}
                                         accordionFocus.requestFocus()
+                                        if (pendingHeader == id) pendingHeader = null
                                     }
                                 }
                             }
@@ -619,7 +647,32 @@ private fun CatalogScreen(
                                 if (content.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                                     Text("Nessun contenuto in questa categoria.", Modifier.padding(12.dp))
                                 }
-                                items(content, key = { requireNotNull(it.id) }) { tile(it) }
+                                itemsIndexed(content, key = { _, item -> requireNotNull(item.id) }) { index, item ->
+                                    val first = tv && index == 0 && pendingFirstChannel
+                                    val next = headers.getOrNull(headerIndex + 1)?.id
+                                    val down = if (tv && next != null) Modifier.onTvDown {
+                                        val info = accordionState.layoutInfo
+                                        val focused = info.visibleItemsInfo.firstOrNull { it.key == item.id }
+                                        val last = info.visibleItemsInfo.firstOrNull { it.key == content.last().id }
+                                        val lastRow = if (live) index / 3 == content.lastIndex / 3
+                                            else focused != null && last != null && focused.row == last.row
+                                        if (!lastRow) false else {
+                                            val offset = (focused?.offset?.y ?: 0).coerceIn(0, (info.viewportEndOffset / 2).coerceAtLeast(0))
+                                            lastOpen = next
+                                            pendingHeader = next
+                                            onCategory(next)
+                                            accordionState.requestScrollToItem(headerIndex + 1, -offset)
+                                            true
+                                        }
+                                    } else Modifier
+                                    val focus = if (first) Modifier.focusRequester(firstChannelFocus) else Modifier
+                                    tile(item, focus.then(down))
+                                    if (first) LaunchedEffect(item.id) {
+                                        withFrameNanos {}
+                                        firstChannelFocus.requestFocus()
+                                        pendingFirstChannel = false
+                                    }
+                                }
                             }
                         }
                     }
@@ -635,7 +688,7 @@ private fun CatalogScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(content, key = { requireNotNull(it.id) }) { tile(it) }
+                            items(content, key = { requireNotNull(it.id) }) { tile(it, Modifier) }
                         }
                     }
                 }
@@ -649,6 +702,12 @@ private fun CatalogScreen(
         if (searching && returnItem == null) searchFocus.requestFocus()
         else if (tv) initial.requestFocus()
     }
+}
+
+private fun Modifier.onTvDown(move: () -> Boolean): Modifier = onPreviewKeyEvent {
+    val event = it.nativeKeyEvent
+    event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN &&
+        event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0 && move()
 }
 
 @Composable
@@ -755,7 +814,9 @@ private fun SectionHeader(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("KYK TV", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+        Image(painterResource(R.drawable.toolbar_logo), "KYK TV",
+            Modifier.width(if (tv) 84.dp else 64.dp).height(24.dp),
+            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onBackground))
         // The toolbar fits large type and narrow screens by allowing its tabs to scroll.
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -780,6 +841,8 @@ private fun LibrarySettings(
     tv: Boolean,
     page: SettingsPage,
     navigate: (SettingsPage) -> Unit,
+    displayChoice: DisplayChoice?,
+    selectDisplay: (DisplayChoice?) -> Unit,
     section: CatalogSection,
     select: (CatalogSection) -> Unit,
     catalog: Result<Catalog>?,
@@ -818,7 +881,7 @@ private fun LibrarySettings(
     close: () -> Unit,
     signOut: () -> Unit
 ) {
-    val focus = remember(page) { FocusRequester() }
+    val focus = remember { FocusRequester() }
     var filterInput by rememberSaveable { mutableStateOf("") }
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = if (tv) 36.dp else 16.dp),
@@ -829,19 +892,20 @@ private fun LibrarySettings(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Action("Indietro", tv, close, Modifier.focusRequester(focus))
-            Text(page.label, style = MaterialTheme.typography.titleMedium)
+            Text("Impostazioni", style = MaterialTheme.typography.titleMedium)
         }
-        key(page) {
             LazyColumn(
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                when (page) {
-                    SettingsPage.MENU -> {
-                        items(SettingsPage.entries.filter { it != SettingsPage.MENU }) { target ->
-                            Action(target.label, tv, { navigate(target) }, Modifier.fillMaxWidth())
+                SettingsPage.entries.filter { it != SettingsPage.MENU }.forEach { target ->
+                    item(key = "settings/${target.name}") {
+                        CategoryAction(tv, target.label, page == target, Modifier.fillMaxWidth()) {
+                            navigate(if (page == target) SettingsPage.MENU else target)
                         }
                     }
+                    if (page == target) when (page) {
+                    SettingsPage.MENU -> Unit
                     SettingsPage.CATALOGS -> items(listOf(CatalogSection.MOVIES, CatalogSection.SERIES)) { item ->
                         ToggleSetting(tv, item.label, enabled[item] == true) { onToggleSection(item) }
                     }
@@ -874,37 +938,29 @@ private fun LibrarySettings(
                         }
                     }
                     SettingsPage.DISPLAY -> {
-                        item { ToggleSetting(tv, "Mostra loghi dei canali", showLogos, toggleLogos) }
-                        item { Text("Carattere dell’interfaccia", style = MaterialTheme.typography.titleSmall) }
-                        items(InterfaceFont.entries) { option ->
-                            CategoryAction(tv, option.label, option == appearance.font, Modifier.fillMaxWidth(),
-                                { appearance.font = option })
-                        }
-                        item { Text("Lingua", style = MaterialTheme.typography.titleSmall) }
-                        items(UiLanguage.entries) { option ->
-                            CategoryAction(tv, option.label, option == appearance.language, Modifier.fillMaxWidth(),
-                                { appearance.language = option })
+                        DisplayChoice.entries.forEach { choice ->
+                            item(key = "display/${choice.name}") {
+                                CategoryAction(tv, choice.label, displayChoice == choice, Modifier.fillMaxWidth().padding(start = 16.dp)) {
+                                    selectDisplay(if (displayChoice == choice) null else choice)
+                                }
+                            }
+                            if (displayChoice == choice) when (choice) {
+                                DisplayChoice.THEME -> displayOptions(AppTheme.entries, appearance.theme, tv, { it.label }) { appearance.theme = it }
+                                DisplayChoice.COLOR -> displayOptions(ThemeColor.entries, appearance.color, tv, { it.label }) { appearance.color = it }
+                                DisplayChoice.INTERFACE_SIZE -> displayOptions(InterfaceSize.entries, appearance.size, tv, { it.label }) { appearance.size = it }
+                                DisplayChoice.TEXT_SIZE -> displayOptions(InterfaceSize.entries, appearance.textSize, tv, { it.label }) { appearance.textSize = it }
+                                DisplayChoice.FONT -> displayOptions(InterfaceFont.entries, appearance.font, tv, { it.label }) { appearance.font = it }
+                                DisplayChoice.LOGOS -> item { ToggleSetting(tv, "Mostra loghi dei canali", showLogos, toggleLogos) }
+                            }
                         }
                         item { ToggleSetting(tv, "Mostra numero canale", showNumbers, onToggleNumbers) }
-                        item { Text("Tema", style = MaterialTheme.typography.titleSmall) }
-                        items(AppTheme.entries) { option ->
-                            CategoryAction(tv, option.label, option == appearance.theme, Modifier.fillMaxWidth(),
-                                { appearance.theme = option })
-                        }
-                        item { Text("Colore del tema", style = MaterialTheme.typography.titleSmall) }
-                        items(ThemeColor.entries) { option ->
-                            CategoryAction(tv, option.label, option == appearance.color, Modifier.fillMaxWidth(),
-                                { appearance.color = option })
-                        }
-                        item { Text("Dimensioni interfaccia", style = MaterialTheme.typography.titleSmall) }
-                        items(InterfaceSize.entries) { option ->
-                            CategoryAction(tv, option.label, option == appearance.size, Modifier.fillMaxWidth(),
-                                { appearance.size = option })
-                        }
-                        item { Text("Posizione categorie", style = MaterialTheme.typography.titleSmall) }
-                        items(CategoryLayout.entries) { option ->
-                            CategoryAction(tv, option.label, option == layout, Modifier.fillMaxWidth(), { changeLayout(option) })
-                        }
+                    }
+                    SettingsPage.POSITION -> items(CategoryLayout.entries) { option ->
+                        CategoryAction(tv, option.label, option == layout, Modifier.fillMaxWidth(), { changeLayout(option) })
+                    }
+                    SettingsPage.LANGUAGE -> items(UiLanguage.entries) { option ->
+                        CategoryAction(tv, option.label, option == appearance.language, Modifier.fillMaxWidth(),
+                            { appearance.language = option })
                     }
                     SettingsPage.REFRESH -> {
                         item {
@@ -976,7 +1032,17 @@ private fun LibrarySettings(
             }
         }
     }
-    LaunchedEffect(tv, page) { if (tv) focus.requestFocus() }
+    LaunchedEffect(tv) { if (tv) focus.requestFocus() }
+}
+
+private fun <T> LazyListScope.displayOptions(
+    options: List<T>, current: T, tv: Boolean, label: (T) -> String, select: (T) -> Unit
+) {
+    items(options) { option ->
+        CategoryAction(tv, label(option), option == current, Modifier.fillMaxWidth().padding(start = 28.dp)) {
+            select(option)
+        }
+    }
 }
 
 @Composable

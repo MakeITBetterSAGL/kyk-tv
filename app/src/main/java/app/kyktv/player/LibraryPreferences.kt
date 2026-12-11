@@ -51,6 +51,9 @@ internal class AppearancePreferences(context: Context) {
     private val currentSize = mutableStateOf(
         InterfaceSize.entries.firstOrNull { it.name == preferences.getString("size", null) } ?: InterfaceSize.NORMAL
     )
+    private val currentTextSize = mutableStateOf(
+        InterfaceSize.entries.firstOrNull { it.name == preferences.getString("text_size", null) } ?: currentSize.value
+    )
     private val currentLanguage = mutableStateOf(
         UiLanguage.entries.firstOrNull { it.tag == preferences.getString("language", null) } ?: UiLanguage.IT
     )
@@ -90,7 +93,14 @@ internal class AppearancePreferences(context: Context) {
         get() = currentSize.value
         set(value) {
             currentSize.value = value
-            preferences.edit().putString("size", value.name).apply()
+            preferences.edit().putString("size", value.name).putString("text_size", textSize.name).apply()
+        }
+
+    var textSize: InterfaceSize
+        get() = currentTextSize.value
+        set(value) {
+            currentTextSize.value = value
+            preferences.edit().putString("text_size", value.name).apply()
         }
 }
 

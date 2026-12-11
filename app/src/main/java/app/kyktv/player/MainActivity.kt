@@ -113,7 +113,10 @@ class MainActivity : ComponentActivity() {
             val density = LocalDensity.current
             val typography = remember(appearance.font) { interfaceTypography(appearance.font) }
             CompositionLocalProvider(
-                LocalDensity provides Density(density.density * appearance.size.scale, density.fontScale),
+                LocalDensity provides Density(
+                    density.density * appearance.size.scale,
+                    density.fontScale * appearance.textSize.scale / appearance.size.scale
+                ),
                 LocalUiLanguage provides appearance.language
             ) {
                 MaterialTheme(colorScheme = colors, typography = typography) {

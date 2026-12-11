@@ -48,6 +48,11 @@ internal fun Text(
 }
 
 private val translations = mapOf(
+    "Dimensione interfaccia" to listOf("Interface size", "Taille de l’interface", "Größe der Oberfläche", "Koppelvlakgrootte"),
+    "Dimensione caratteri" to listOf("Text size", "Taille du texte", "Schriftgröße", "Teksgrootte"),
+    "Attivazione loghi canali" to listOf("Channel logos", "Logos des chaînes", "Senderlogos", "Kanaallogo’s"),
+    "Gestione provider" to listOf("Manage providers", "Gérer les fournisseurs", "Anbieter verwalten", "Bestuur verskaffers"),
+    "Filtri per nascondere i canali" to listOf("Channel hiding filters", "Filtres de masquage des chaînes", "Filter zum Ausblenden von Sendern", "Filters om kanale te versteek"),
     "Fisarmonica" to listOf("Accordion", "Accordéon", "Aufklappbar", "Trekklavier"),
     "Nascondi canali per filtro" to listOf("Hide channels by filter", "Masquer les chaînes par filtre", "Sender per Filter ausblenden", "Versteek kanale met ’n filter"),
     "Aggiornamento non riuscito. Mostro il catalogo salvato." to listOf("Refresh failed. Showing the saved catalog.", "Échec de la mise à jour. Le catalogue enregistré est affiché.", "Aktualisierung fehlgeschlagen. Der gespeicherte Katalog wird angezeigt.", "Opdatering het misluk. Wys die gestoorde katalogus."),

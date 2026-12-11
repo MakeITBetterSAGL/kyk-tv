@@ -4,7 +4,7 @@ Player IPTV nativo per smartphone Android, Android TV e Google TV, con interfacc
 
 ## APK debug
 
-Dalla scheda [Actions](https://github.com/MakeITBetterSAGL/kyk-tv/actions/workflows/android.yml), apri l’esecuzione riuscita del branch `develop` e scarica l’artefatto **KYK-TV-0.7.0-debug**. Estrai e installa `app-debug.apk`, oppure collegati al dispositivo via ADB:
+Dalla scheda [Actions](https://github.com/MakeITBetterSAGL/kyk-tv/actions/workflows/android.yml), apri l’esecuzione riuscita del branch `develop` e scarica l’artefatto **KYK-TV-0.8.0-debug**. Estrai e installa `app-debug.apk`, oppure collegati al dispositivo via ADB:
 
 ```sh
 adb install -r app-debug.apk
@@ -18,7 +18,10 @@ Per compilare in locale servono JDK 17 e Android SDK 35. Su Windows usa `gradlew
 
 L’APK locale si trova in `app/build/outputs/apk/debug/app-debug.apk`.
 
-## Versione 0.7.0
+## Versione 0.8.0
+
+- Le impostazioni si aprono a fisarmonica. **Posizione categorie** e **Lingua** sono voci principali. **Visualizzazione** permette di regolare separatamente la dimensione dell’interfaccia e quella dei caratteri.
+- La barra del catalogo mostra il logo KYK TV. In modalità fisarmonica, Giù dall’intestazione porta al primo canale a sinistra. Giù dall’ultima riga apre la categoria successiva e mantiene visibile la sua intestazione.
 
 - All’avvio compare il logo KYK TV. Dopo il primo caricamento riuscito, la Diretta si apre dal catalogo cifrato salvato sul dispositivo e si aggiorna in parallelo.
 - Con **Visualizzazione → Posizione categorie → Fisarmonica** si vedono prima le sole categorie. Aprine una per vedere i canali. Premi Indietro o seleziona di nuovo il titolo per richiuderla.
