@@ -15,6 +15,12 @@ class CredentialStore(context: Context) {
     private val preferences = context.getSharedPreferences("account", Context.MODE_PRIVATE)
 
     fun save(account: Account) {
+        val data = JSONObject().put("server", account.server.toString())
+            .put("username", account.username).put("password", account.password)
+        check(preferences.edit().putString(ENTRY, seal(data.toString())).commit())
+    }
+
+    internal fun seal(data: String, binding: String? = null): String {
         val key = findKey() ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER).run {
             init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -23,26 +29,27 @@ class CredentialStore(context: Context) {
                 .build())
             generateKey()
         }
-        val data = JSONObject()
-            .put("server", account.server.toString())
-            .put("username", account.username)
-            .put("password", account.password)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key)
-        val encrypted = cipher.doFinal(data.toString().toByteArray(Charsets.UTF_8))
-        val entry = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + "." +
+        binding?.let { cipher.updateAAD(it.toByteArray(Charsets.UTF_8)) }
+        val encrypted = cipher.doFinal(data.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + "." +
             Base64.encodeToString(encrypted, Base64.NO_WRAP)
-        check(preferences.edit().putString(ENTRY, entry).commit())
     }
 
     fun read(): Account? {
         val entry = preferences.getString(ENTRY, null) ?: return null
+        val data = JSONObject(open(entry))
+        return Account.create(data.getString("server"), data.getString("username"), data.getString("password"))
+    }
+
+    internal fun open(entry: String, binding: String? = null): String {
         val (iv, encrypted) = entry.split('.', limit = 2)
         val key = checkNotNull(findKey())
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
-        val data = JSONObject(cipher.doFinal(Base64.decode(encrypted, Base64.NO_WRAP)).toString(Charsets.UTF_8))
-        return Account.create(data.getString("server"), data.getString("username"), data.getString("password"))
+        binding?.let { cipher.updateAAD(it.toByteArray(Charsets.UTF_8)) }
+        return cipher.doFinal(Base64.decode(encrypted, Base64.NO_WRAP)).toString(Charsets.UTF_8)
     }
 
     fun clear() {

@@ -10,6 +10,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(primaryKeys = ["account", "channel"])
@@ -36,17 +38,23 @@ internal abstract class FavoriteDao {
     }
 }
 
-@Database(entities = [Favorite::class], version = 1, exportSchema = false)
+@Database(entities = [Favorite::class, LiveSnapshot::class], version = 2, exportSchema = false)
 internal abstract class FavoritesDatabase : RoomDatabase() {
     abstract fun favorites(): FavoriteDao
+    abstract fun liveCache(): LiveSnapshotDao
 
     companion object {
         @Volatile private var instance: FavoritesDatabase? = null
+        private val addLiveCache = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `LiveSnapshot` (`account` TEXT NOT NULL, `part` INTEGER NOT NULL, `sealedCatalog` TEXT NOT NULL, PRIMARY KEY(`account`, `part`))")
+            }
+        }
 
         fun get(context: Context): FavoritesDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, FavoritesDatabase::class.java, "favorites.db"
-            ).build().also { instance = it }
+            ).addMigrations(addLiveCache).build().also { instance = it }
         }
     }
 }

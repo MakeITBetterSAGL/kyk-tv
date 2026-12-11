@@ -4,7 +4,7 @@ Player IPTV nativo per smartphone Android, Android TV e Google TV, con interfacc
 
 ## APK debug
 
-Dalla scheda [Actions](https://github.com/MakeITBetterSAGL/kyk-tv/actions/workflows/android.yml), apri l’esecuzione riuscita del branch `develop` e scarica l’artefatto **KYK-TV-0.6.0-debug**. Estrai e installa `app-debug.apk`, oppure collegati al dispositivo via ADB:
+Dalla scheda [Actions](https://github.com/MakeITBetterSAGL/kyk-tv/actions/workflows/android.yml), apri l’esecuzione riuscita del branch `develop` e scarica l’artefatto **KYK-TV-0.7.0-debug**. Estrai e installa `app-debug.apk`, oppure collegati al dispositivo via ADB:
 
 ```sh
 adb install -r app-debug.apk
@@ -18,7 +18,12 @@ Per compilare in locale servono JDK 17 e Android SDK 35. Su Windows usa `gradlew
 
 L’APK locale si trova in `app/build/outputs/apk/debug/app-debug.apk`.
 
-## Versione 0.6.0
+## Versione 0.7.0
+
+- All’avvio compare il logo KYK TV. Dopo il primo caricamento riuscito, la Diretta si apre dal catalogo cifrato salvato sul dispositivo e si aggiorna in parallelo.
+- Con **Visualizzazione → Posizione categorie → Fisarmonica** si vedono prima le sole categorie. Aprine una per vedere i canali. Premi Indietro o seleziona di nuovo il titolo per richiuderla.
+- Su TV il menu dei preferiti compare al rilascio di una pressione prolungata di OK. Una pressione successiva conferma la voce scelta.
+- **Nascondi canali per filtro** applica le regole ai nomi dei canali della Diretta per account. Un testo semplice cerca ovunque nel nome. `%` e `*` rappresentano qualsiasi sequenza. Ad esempio `%FHD%` nasconde le voci con FHD anche dalla ricerca e dalle varianti del player.
 
 - La Diretta mostra tre canali per riga, con logo e nome affiancati. Tieni premuto il canale o il tasto OK del telecomando per aprire il menu e aggiungere o rimuovere il canale dai **Preferiti**.
 - La **Guida TV (EPG)** carica la programmazione per canale fornita da Xtream. Nel menu puoi attivarla, aprirla e scegliere 4, 8 o 16 programmi. È accessibile anche dal player.
@@ -39,7 +44,7 @@ L’APK locale si trova in `app/build/outputs/apk/debug/app-debug.apk`.
 - Riproduzione a schermo intero. Tocca il video o usa il D-pad per far apparire i controlli. Per la diretta, in caso di errore, puoi ritentare o cambiare tra HLS e MPEG-TS.
 - Rimozione delle credenziali quando esci dall’account.
 
-La cache dei cataloghi, la cronologia, «Continua a guardare», la riconnessione persistente e gli account multipli restano previsti per le prossime versioni.
+La cache di Film e Serie, la cronologia, «Continua a guardare», la riconnessione persistente e gli account multipli restano previsti per le prossime versioni.
 
 ## Prova su dispositivo
 

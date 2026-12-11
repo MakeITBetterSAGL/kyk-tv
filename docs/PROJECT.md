@@ -1,4 +1,4 @@
-# KYK TV — v0.6.0
+# KYK TV — v0.7.0
 
 ## Scope
 Native Android phone and Android TV player with adaptive navigation, minimalist dark UI (#101113, accent #A7C7BD), Italian initial locale, and user-provided authorized Xtream-compatible accounts.
@@ -15,7 +15,8 @@ Kotlin, Jetpack Compose and TV Compose, Media3, Retrofit/OkHttp, Room, Android K
 6. Catalog search, provider replacement, appearance presets and live quality variants.
 7. Room favorites, channel logos, in-player resolution selection and five interface languages.
 8. Per-channel Xtream EPG, compact channel tiles, long-press menu and appearance presets.
-9. Remote-control testing.
+9. Encrypted live catalog startup cache, channel name filters and accordion navigation.
+10. Remote-control testing.
 
 ## Security
 Never commit provider credentials or log credential-bearing URLs. Prefer HTTPS. Support HTTP when explicitly configured for a legacy provider and show the transport warning before sign-in. Keep HTTPS accounts on HTTPS, including media requests. No bundled streams or proprietary backend.

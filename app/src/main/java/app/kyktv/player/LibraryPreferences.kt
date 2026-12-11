@@ -32,7 +32,7 @@ internal enum class InterfaceFont(val label: String, val family: String?) {
 }
 
 internal enum class CategoryLayout(val label: String) {
-    TOP("Orizzontali sopra"), RIGHT("Verticali a destra"), LEFT("Verticali a sinistra")
+    TOP("Orizzontali sopra"), RIGHT("Verticali a destra"), LEFT("Verticali a sinistra"), ACCORDION("Fisarmonica")
 }
 
 internal enum class RefreshInterval(val label: String, val intervalHours: Long) {
@@ -124,6 +124,10 @@ internal class LibraryPreferences(context: Context, account: Account) {
     var showChannelLogos: Boolean
         get() = preferences.getBoolean("$accountKey/channel_logos", true)
         set(value) { preferences.edit().putBoolean("$accountKey/channel_logos", value).apply() }
+
+    var channelFilters: Set<String>
+        get() = preferences.getStringSet("$accountKey/channel_filters", emptySet()).orEmpty().toSet()
+        set(value) { preferences.edit().putStringSet("$accountKey/channel_filters", value).apply() }
 
     var epgEnabled: Boolean
         get() = preferences.getBoolean("$accountKey/epg_enabled", true)

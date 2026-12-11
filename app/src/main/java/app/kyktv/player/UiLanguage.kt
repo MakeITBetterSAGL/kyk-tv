@@ -48,6 +48,14 @@ internal fun Text(
 }
 
 private val translations = mapOf(
+    "Fisarmonica" to listOf("Accordion", "Accordéon", "Aufklappbar", "Trekklavier"),
+    "Nascondi canali per filtro" to listOf("Hide channels by filter", "Masquer les chaînes par filtre", "Sender per Filter ausblenden", "Versteek kanale met ’n filter"),
+    "Aggiornamento non riuscito. Mostro il catalogo salvato." to listOf("Refresh failed. Showing the saved catalog.", "Échec de la mise à jour. Le catalogue enregistré est affiché.", "Aktualisierung fehlgeschlagen. Der gespeicherte Katalog wird angezeigt.", "Opdatering het misluk. Wys die gestoorde katalogus."),
+    "Un testo semplice cerca ovunque nel nome. % e * sostituiscono qualsiasi sequenza." to listOf("Plain text matches anywhere in the name. % and * match any sequence.", "Le texte simple correspond à toute partie du nom. % et * remplacent toute séquence.", "Klartext wird überall im Namen gesucht. % und * stehen für beliebige Zeichenfolgen.", "Gewone teks pas enige plek in die naam. % en * vervang enige reeks."),
+    "Nome o filtro del canale" to listOf("Channel name or filter", "Nom ou filtre de chaîne", "Sendername oder Filter", "Kanaalnaam of filter"),
+    "Aggiungi filtro" to listOf("Add filter", "Ajouter un filtre", "Filter hinzufügen", "Voeg filter by"),
+    "Rimuovi filtro" to listOf("Remove filter", "Supprimer le filtre", "Filter entfernen", "Verwyder filter"),
+    "Nessun filtro attivo." to listOf("No active filters.", "Aucun filtre actif.", "Keine aktiven Filter.", "Geen aktiewe filters nie."),
     "Intermedio" to listOf("Dim", "Intermédiaire", "Gedimmt", "Gedof"),
     "Indaco" to listOf("Indigo", "Indigo", "Indigo", "Indigo"),
     "Viola" to listOf("Purple", "Violet", "Violett", "Pers"),

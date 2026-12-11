@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -14,28 +15,52 @@ import retrofit2.HttpException
 sealed interface Session {
     data class Login(val message: String? = null, val busy: Boolean = false) : Session
     data class RestoreFailed(val message: String) : Session
-    data class Ready(val account: Account, val catalog: Catalog, val credentialsSaved: Boolean) : Session
+    data class Ready(
+        val account: Account, val catalog: Catalog, val credentialsSaved: Boolean,
+        val startupRefreshing: Boolean = false, val startupRefreshFailed: Boolean = false
+    ) : Session
     data class ProviderEdit(val previous: Ready, val message: String? = null, val busy: Boolean = false) : Session
     data object Loading : Session
 }
 
 class SessionViewModel(application: Application) : AndroidViewModel(application) {
     private val store = CredentialStore(application)
+    private val cache = LiveCatalogCache(application)
     private val repository = XtreamRepository()
     private val state = MutableStateFlow<Session>(Session.Loading)
     val session = state.asStateFlow()
+    private var restoreJob: Job? = null
 
     init {
         restore()
     }
 
     fun restore() {
+        restoreJob?.cancel()
         state.value = Session.Loading
-        viewModelScope.launch {
+        restoreJob = viewModelScope.launch {
             try {
                 val account = withContext(Dispatchers.IO) { store.read() }
-                state.value = if (account == null) Session.Login()
-                    else Session.Ready(account, repository.load(account), credentialsSaved = true)
+                if (account == null) {
+                    state.value = Session.Login()
+                    return@launch
+                }
+                val cached = cacheAttempt { cache.load(account) }
+                if (cached != null) state.value = Session.Ready(account, cached, true, startupRefreshing = true)
+                try {
+                    val fresh = repository.load(account)
+                    state.value = Session.Ready(account, fresh, true)
+                    cacheAttempt { cache.save(account, fresh) }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    if (rejectsAccount(error)) {
+                        if (cached != null) cacheAttempt { cache.clear(account) }
+                        throw error
+                    }
+                    if (cached == null) throw error
+                    state.value = Session.Ready(account, cached, true, startupRefreshFailed = true)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -65,6 +90,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 state.value = Session.Ready(account, catalog, credentialsSaved = saved)
+                if (saved) cacheAttempt { cache.save(account, catalog) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -75,11 +101,14 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
 
     fun signOut() {
         if (state.value is Session.Loading) return
+        val account = (state.value as? Session.Ready)?.account
+        restoreJob?.cancel()
         state.value = Session.Loading
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { store.clear() }
                 state.value = Session.Login()
+                if (account != null) cacheAttempt { cache.clear(account) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -90,7 +119,8 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
 
     fun editProvider() {
         val current = state.value as? Session.Ready ?: return
-        state.value = Session.ProviderEdit(current)
+        restoreJob?.cancel()
+        state.value = Session.ProviderEdit(current.copy(startupRefreshing = false))
     }
 
     fun cancelProviderEdit() {
@@ -114,6 +144,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                 val saved = withContext(Dispatchers.IO) { runCatching { store.save(account) }.isSuccess }
                 state.value = if (saved) Session.Ready(account, catalog, credentialsSaved = true)
                     else current.copy(message = "Impossibile salvare il nuovo provider su questo dispositivo.")
+                if (saved) cacheAttempt { cache.save(account, catalog) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -122,9 +153,20 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun rejectsAccount(error: Exception): Boolean =
+        error is AccountRejected || (error is HttpException && error.code() in listOf(401, 403))
+
     private fun providerMessage(error: Exception): String = when {
-        error is AccountRejected || (error is HttpException && error.code() in listOf(401, 403)) ->
+        rejectsAccount(error) ->
             "Accesso rifiutato. Controlla lo stato dell’account e le credenziali."
         else -> "Impossibile caricare i canali. Controlla l’indirizzo del provider e la connessione."
     }
+}
+
+internal suspend fun <T> cacheAttempt(block: suspend () -> T): T? = try {
+    block()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    null
 }

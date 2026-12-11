@@ -4,4 +4,10 @@
         <item name="android:windowBackground">#101113</item>
         <item name="android:colorAccent">#A7C7BD</item>
     </style>
+    <style name="Theme.KykTv.Starting" parent="Theme.SplashScreen.IconBackground">
+        <item name="windowSplashScreenBackground">#101113</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/app_icon</item>
+        <item name="windowSplashScreenIconBackgroundColor">#101113</item>
+        <item name="postSplashScreenTheme">@style/Theme.KykTv</item>
+    </style>
 </resources>

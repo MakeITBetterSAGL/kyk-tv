@@ -11,6 +11,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -32,6 +34,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.Typeface
@@ -41,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.tv.material3.Button as TvButton
 import androidx.tv.material3.ButtonDefaults as TvButtonDefaults
 import androidx.tv.material3.LocalContentColor as TvContentColor
@@ -68,6 +72,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val television = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
@@ -122,8 +127,14 @@ class MainActivity : ComponentActivity() {
                             false
                         }, color = colors.background) {
                             when (val current = session) {
-                                is Session.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(Modifier.size(28.dp))
+                                is Session.Loading -> Box(
+                                    Modifier.fillMaxSize().background(Background), contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Image(painterResource(R.drawable.tv_banner), "KYK TV",
+                                            Modifier.width(240.dp).aspectRatio(16f / 9f))
+                                        CircularProgressIndicator(Modifier.size(24.dp), color = Color(0xFFA7C7BD))
+                                    }
                                 }
                                 is Session.Login -> LoginScreen(tv, current, login = model::login)
                                 is Session.RestoreFailed -> RestoreScreen(tv, current, model::restore, model::signOut)

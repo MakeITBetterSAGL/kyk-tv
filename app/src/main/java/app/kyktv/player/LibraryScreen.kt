@@ -11,8 +11,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -22,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
@@ -36,6 +39,7 @@ import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -43,16 +47,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.hours
 
 private enum class SettingsPage(val label: String) {
     MENU("Impostazioni"), CATALOGS("Attivazione cataloghi"), CATEGORIES("Gestione categorie"),
     DISPLAY("Visualizzazione"), REFRESH("Aggiornamento cataloghi"),
-    PROVIDER("Gestione provider Xtream"), PLAYBACK("Riproduzione"), EPG("Guida TV (EPG)")
+    PROVIDER("Gestione provider Xtream"), PLAYBACK("Riproduzione"), EPG("Guida TV (EPG)"),
+    FILTERS("Nascondi canali per filtro")
 }
 
 private const val FAVORITES = "\u0000favorites"
 private const val UNCATEGORIZED = "\u0000uncategorized"
+private const val ALL_CATEGORIES = "\u0000all"
 
 private fun Catalog.channelCategory(channel: Channel): String =
     channel.categoryId?.takeIf { it in categoryIds } ?: UNCATEGORIZED
@@ -70,6 +77,7 @@ internal fun LibraryScreen(
     val account = session.account
     val context = LocalContext.current
     val repository = remember { XtreamRepository() }
+    val liveCache = remember(context) { LiveCatalogCache(context.applicationContext) }
     val prefs = remember(account) { LibraryPreferences(context, account) }
     val favoriteDao = remember(context) { FavoritesDatabase.get(context).favorites() }
     val favoriteFlow = remember(favoriteDao, prefs) { favoriteDao.observe(prefs.accountKey) }
@@ -87,6 +95,7 @@ internal fun LibraryScreen(
     val enabled = remember(prefs) { mutableStateMapOf(*CatalogSection.entries.map { it to prefs.enabled(it) }.toTypedArray()) }
     var showNumbers by remember(prefs) { mutableStateOf(prefs.showChannelNumbers) }
     var showLogos by remember(prefs) { mutableStateOf(prefs.showChannelLogos) }
+    var channelFilters by remember(prefs) { mutableStateOf(prefs.channelFilters) }
     var epgEnabled by remember(prefs) { mutableStateOf(prefs.epgEnabled) }
     var epgLimit by remember(prefs) { mutableIntStateOf(prefs.epgLimit) }
     var guideOpen by remember { mutableStateOf(false) }
@@ -101,7 +110,9 @@ internal fun LibraryScreen(
     val locks = remember(account) { CatalogSection.entries.associateWith { Mutex() } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
-    val catalogs = remember(account, session.catalog) { mutableStateMapOf(CatalogSection.LIVE to Result.success(session.catalog)) }
+    val catalogs = remember(account) { mutableStateMapOf(CatalogSection.LIVE to Result.success(session.catalog)) }
+    var liveRefreshed by remember(account) { mutableStateOf(false) }
+    LaunchedEffect(session.catalog) { catalogs[CatalogSection.LIVE] = Result.success(session.catalog) }
     val seriesDetails = remember(account) { mutableStateMapOf<Long, Result<List<Season>>>() }
     var section by rememberSaveable { mutableStateOf(CatalogSection.LIVE) }
     var settings by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
@@ -134,22 +145,33 @@ internal fun LibraryScreen(
     val series = catalogs[CatalogSection.SERIES]?.getOrNull()?.channels?.firstOrNull { it.id == seriesId }
     val seasonResult = seriesId?.let { seriesDetails[it] }
     val liveCatalog = catalogs[CatalogSection.LIVE]?.getOrNull()
-    val allGroups = remember(liveCatalog) {
-        groupLiveChannels(liveCatalog?.channels.orEmpty(), liveCatalog?.categories.orEmpty())
+    val liveItems = remember(liveCatalog, channelFilters) {
+        if (channelFilters.isEmpty()) liveCatalog?.channels.orEmpty()
+        else {
+            val filters = channelFilters.map(::ChannelNameFilter)
+            liveCatalog?.channels.orEmpty().filterNot { channel -> filters.any { it.matches(channel.name.orEmpty()) } }
+        }
+    }
+    val allGroups by key(liveItems, liveCatalog?.categories) {
+        produceState<Map<Long, ChannelGroup>>(emptyMap()) {
+            value = withContext(Dispatchers.Default) {
+                groupLiveChannels(liveItems, liveCatalog?.categories.orEmpty())
+            }
+        }
     }
     val variantsById = remember(allGroups) {
         allGroups.values.flatMap { group -> group.variants.map { it.channel.id to group.variants } }.toMap()
     }
-    val selectedCategory = if (activeSection == CatalogSection.LIVE) {
+    val selectedCategory = if (activeSection == CatalogSection.LIVE && categoryLayout != CategoryLayout.ACCORDION) {
         if (category == FAVORITES) FAVORITES
         else liveCatalog?.liveCategories()?.let { categories ->
             categories.firstOrNull { it.id == category && it.id !in hidden[activeSection].orEmpty() }?.id
                 ?: categories.firstOrNull { it.id !in hidden[activeSection].orEmpty() }?.id
         }
     } else category
-    val visibleLive = remember(liveCatalog, hidden[CatalogSection.LIVE]) {
+    val visibleLive = remember(liveCatalog, liveItems, hidden[CatalogSection.LIVE]) {
         liveCatalog?.let { catalog ->
-            catalog.channels.filter { catalog.channelCategory(it) !in hidden[CatalogSection.LIVE].orEmpty() }
+            liveItems.filter { catalog.channelCategory(it) !in hidden[CatalogSection.LIVE].orEmpty() }
         }.orEmpty()
     }
     val groups = remember(liveCatalog, groupChannels, activeSection, selectedCategory, query.isBlank(), allGroups, visibleLive) {
@@ -179,10 +201,15 @@ internal fun LibraryScreen(
     }
 
     suspend fun loadCatalog(item: CatalogSection, refresh: Boolean): Boolean = locks.getValue(item).withLock {
+        if (item == CatalogSection.LIVE && session.startupRefreshing) return@withLock true
         if (enabled[item] != true || (!refresh && catalogs[item] != null)) return@withLock true
         val result = loadResult { repository.catalog(account, item) }
         if (enabled[item] == true && (result.isSuccess || catalogs[item]?.isSuccess != true)) {
             catalogs[item] = result
+        }
+        if (item == CatalogSection.LIVE && result.isSuccess && session.credentialsSaved) {
+            liveRefreshed = true
+            cacheAttempt { liveCache.save(account, result.getOrThrow()) }
         }
         result.isSuccess
     }
@@ -217,7 +244,7 @@ internal fun LibraryScreen(
     }
     LaunchedEffect(catalogs[activeSection], activeSection, category) {
         val current = catalogs[activeSection]?.getOrNull() ?: return@LaunchedEffect
-        if (category != null && category != FAVORITES && category != UNCATEGORIZED &&
+        if (category != null && category != FAVORITES && category != UNCATEGORIZED && category != ALL_CATEGORIES &&
             current.categories.none { it.id == category }) category = null
     }
     LaunchedEffect(seriesId, seasonResult) {
@@ -261,11 +288,18 @@ internal fun LibraryScreen(
             appearance, categoryLayout, {
                 categoryLayout = it
                 prefs.categoryLayout = it
+                category = null
+                returnItem = null
             }, refreshInterval, {
                 refreshInterval = it
                 prefs.refreshInterval = it
             }, refreshing, refreshMessage,
             showLogos = showLogos,
+            filters = channelFilters,
+            changeFilters = {
+                channelFilters = it
+                prefs.channelFilters = it
+            },
             toggleLogos = {
                 showLogos = !showLogos
                 prefs.showChannelLogos = showLogos
@@ -378,6 +412,7 @@ internal fun LibraryScreen(
                 returnItem = null
             },
             credentialsSaved = session.credentialsSaved,
+            startupRefreshFailed = session.startupRefreshFailed && !liveRefreshed,
             showNumbers = showNumbers,
             showLogos = showLogos,
             categoryLayout = categoryLayout,
@@ -392,6 +427,7 @@ internal fun LibraryScreen(
                 if (!searching) query = ""
             },
             groups = groups,
+            liveItems = liveItems,
             favorites = favorites,
             logoLoader = logoLoader,
             providerUrl = account.server,
@@ -441,6 +477,7 @@ private fun CatalogScreen(
     category: String?,
     onCategory: (String?) -> Unit,
     credentialsSaved: Boolean,
+    startupRefreshFailed: Boolean,
     showNumbers: Boolean,
     showLogos: Boolean,
     categoryLayout: CategoryLayout,
@@ -449,6 +486,7 @@ private fun CatalogScreen(
     onQuery: (String) -> Unit,
     toggleSearch: () -> Unit,
     groups: Map<Long, ChannelGroup>,
+    liveItems: List<Channel>,
     favorites: Set<Long>,
     logoLoader: ImageLoader,
     providerUrl: HttpUrl,
@@ -462,18 +500,30 @@ private fun CatalogScreen(
     val initial = remember { FocusRequester() }
     val restore = remember { FocusRequester() }
     val searchFocus = remember { FocusRequester() }
+    val accordionFocus = remember { FocusRequester() }
+    val accordionState = rememberLazyGridState()
+    var lastOpen by rememberSaveable { mutableStateOf<String?>(null) }
     val gutter = if (tv) 36.dp else 16.dp
     val catalog = result?.getOrNull()
     val live = section == CatalogSection.LIVE
+    val accordion = categoryLayout == CategoryLayout.ACCORDION && query.isBlank()
     val categories = remember(catalog, hidden, live) {
         (if (live) catalog?.liveCategories() else catalog?.categories).orEmpty().filterNot { it.id in hidden }
     }
-    val content = remember(catalog, hidden, category, query, groups, favorites, live) {
+    LaunchedEffect(accordion, category, lastOpen) {
+        val previous = lastOpen
+        if (accordion && category == null && previous != null) {
+            val index = if (previous == FAVORITES || previous == ALL_CATEGORIES) 0
+                else categories.indexOfFirst { it.id == previous } + 1
+            accordionState.scrollToItem(index)
+        }
+    }
+    val content = remember(catalog, liveItems, hidden, category, query, groups, favorites, live) {
         val groupedIds = groups.values.flatMap { group -> group.variants.mapNotNull { it.channel.id } }.toSet()
         val term = query.trim()
-        catalog?.channels.orEmpty().mapNotNull { item ->
+        (if (live) liveItems else catalog?.channels.orEmpty()).mapNotNull { item ->
             val itemCategory = if (live) catalog?.channelCategory(item) else item.categoryId
-            if (itemCategory in hidden || (category != FAVORITES && term.isEmpty() &&
+            if (itemCategory in hidden || (category != FAVORITES && category != ALL_CATEGORIES && term.isEmpty() &&
                     ((live && category == null) || (category != null && itemCategory != category)))) {
                 return@mapNotNull null
             }
@@ -484,6 +534,22 @@ private fun CatalogScreen(
             val matches = term.isEmpty() || item.matches(term) || group?.display?.matches(term) == true ||
                 group?.variants?.any { it.channel.matches(term) } == true
             if (matches) group?.display ?: item else null
+        }
+    }
+    val tile: @Composable (Channel) -> Unit = { item ->
+        val shouldRestore = tv && item.id == returnItem
+        val focus = if (shouldRestore) Modifier.focusRequester(restore) else Modifier
+        if (live) {
+            val favorite = item.id in favorites || groups[item.id]?.variants?.any { it.channel.id in favorites } == true
+            LiveTile(item, tv, showNumbers, showLogos, favorite, logoLoader, providerUrl, focus,
+                { open(item) }, { toggleFavorite(item) })
+        } else {
+            Action(item.name.orEmpty(), tv, { open(item) }, Modifier.fillMaxWidth().heightIn(min = 48.dp).then(focus))
+        }
+        if (shouldRestore) LaunchedEffect(item.id) {
+            withFrameNanos {}
+            restore.requestFocus()
+            onReturnFocus()
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -499,6 +565,8 @@ private fun CatalogScreen(
                 )
             }
             if (!credentialsSaved) Text("Impossibile salvare le credenziali su questo dispositivo.")
+            if (startupRefreshFailed) Text("Aggiornamento non riuscito. Mostro il catalogo salvato.",
+                style = MaterialTheme.typography.labelMedium)
             if (catalog == null) {
                 CatalogStatus(tv, result, "Impossibile caricare il catalogo.", retry)
                 return@Column
@@ -522,7 +590,40 @@ private fun CatalogScreen(
                 if (categoryLayout == CategoryLayout.LEFT) {
                     VerticalCategories(tv, live, categories, category, categoryWidth, onCategory)
                 }
-                if (content.isEmpty()) {
+                if (accordion) {
+                    val shortcut = if (live) Category(FAVORITES, "Preferiti") else Category(ALL_CATEGORIES, "Tutte")
+                    val headers = listOf(shortcut) + categories
+                    LazyVerticalGrid(
+                        if (live) GridCells.Fixed(3) else GridCells.Adaptive(if (tv) 170.dp else 135.dp),
+                        Modifier.weight(1f), state = accordionState, contentPadding = PaddingValues(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        headers.forEach { header ->
+                            val id = requireNotNull(header.id)
+                            val expanded = category == id
+                            item(key = "category/$id", span = { GridItemSpan(maxLineSpan) }) {
+                                val focus = if (id == (category ?: lastOpen)) Modifier.focusRequester(accordionFocus) else Modifier
+                                CategoryAction(tv, header.name.orEmpty(), expanded, Modifier.fillMaxWidth().then(focus)) {
+                                    lastOpen = id
+                                    onCategory(if (expanded) null else id)
+                                }
+                                if (tv && category == null && id == lastOpen) {
+                                    LaunchedEffect(id) {
+                                        withFrameNanos {}
+                                        accordionFocus.requestFocus()
+                                    }
+                                }
+                            }
+                            if (expanded) {
+                                if (content.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Text("Nessun contenuto in questa categoria.", Modifier.padding(12.dp))
+                                }
+                                items(content, key = { requireNotNull(it.id) }) { tile(it) }
+                            }
+                        }
+                    }
+                } else if (content.isEmpty()) {
                     Text(if (query.isNotBlank()) "Nessun risultato." else "Nessun contenuto in questa categoria.",
                         Modifier.weight(1f).padding(12.dp))
                 } else {
@@ -534,23 +635,7 @@ private fun CatalogScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(content, key = { requireNotNull(it.id) }) { item ->
-                                val shouldRestore = tv && item.id == returnItem
-                                val focus = if (shouldRestore) Modifier.focusRequester(restore) else Modifier
-                                if (live) {
-                                    val favorite = item.id in favorites || groups[item.id]?.variants?.any { it.channel.id in favorites } == true
-                                    LiveTile(item, tv, showNumbers, showLogos, favorite, logoLoader, providerUrl, focus,
-                                        { open(item) }, { toggleFavorite(item) })
-                                } else {
-                                    Action(item.name.orEmpty(), tv, { open(item) },
-                                        Modifier.fillMaxWidth().heightIn(min = 48.dp).then(focus))
-                                }
-                                if (shouldRestore) LaunchedEffect(item.id) {
-                                    withFrameNanos {}
-                                    restore.requestFocus()
-                                    onReturnFocus()
-                                }
-                            }
+                            items(content, key = { requireNotNull(it.id) }) { tile(it) }
                         }
                     }
                 }
@@ -596,11 +681,34 @@ private fun LiveTile(
     providerUrl: HttpUrl, focus: Modifier, play: () -> Unit, toggle: () -> Unit
 ) {
     var menu by remember { mutableStateOf(false) }
+    var armedKey by remember { mutableIntStateOf(-1) }
+    val remotePress = if (tv) Modifier.onPreviewKeyEvent {
+        val event = it.nativeKeyEvent
+        when (event.keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER,
+            android.view.KeyEvent.KEYCODE_NUMPAD_ENTER, android.view.KeyEvent.KEYCODE_BUTTON_A -> {
+                when (event.action) {
+                    android.view.KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) armedKey = event.keyCode
+                    android.view.KeyEvent.ACTION_UP -> if (armedKey == event.keyCode) {
+                        armedKey = -1
+                        if (!event.isCanceled) {
+                            if (event.eventTime - event.downTime >= android.view.ViewConfiguration.getLongPressTimeout()) {
+                                menu = true
+                            } else play()
+                        }
+                    }
+                }
+                true
+            }
+            else -> false
+        }
+    } else Modifier
     val logo = remember(item.logo, providerUrl, showLogo) {
         item.logo?.takeIf { showLogo && it.isNotBlank() }?.let(providerUrl::resolve)
             ?.takeIf { (!providerUrl.isHttps || it.isHttps) && it.username.isEmpty() && it.password.isEmpty() }
     }
-    CompactAction(tv, play, Modifier.fillMaxWidth().heightIn(min = if (tv) 48.dp else 46.dp).then(focus),
+    CompactAction(tv, play, Modifier.fillMaxWidth().heightIn(min = if (tv) 48.dp else 46.dp)
+        .then(focus).then(remotePress),
         true, false, false, onLongClick = { menu = true }) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -685,6 +793,8 @@ private fun LibrarySettings(
     changeInterval: (RefreshInterval) -> Unit,
     refreshing: Boolean,
     refreshMessage: String?,
+    filters: Set<String>,
+    changeFilters: (Set<String>) -> Unit,
     showLogos: Boolean,
     toggleLogos: () -> Unit,
     epgEnabled: Boolean,
@@ -709,6 +819,7 @@ private fun LibrarySettings(
     signOut: () -> Unit
 ) {
     val focus = remember(page) { FocusRequester() }
+    var filterInput by rememberSaveable { mutableStateOf("") }
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = if (tv) 36.dp else 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -833,6 +944,32 @@ private fun LibrarySettings(
                                     { changeEpgLimit(limit) })
                             }
                             item { Action("Apri guida TV", tv, openGuide, Modifier.fillMaxWidth()) }
+                        }
+                    }
+                    SettingsPage.FILTERS -> {
+                        item {
+                            Text("Un testo semplice cerca ovunque nel nome. % e * sostituiscono qualsiasi sequenza.",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        item {
+                            OutlinedTextField(filterInput, { filterInput = it.take(120) }, Modifier.fillMaxWidth(),
+                                singleLine = true, label = { Text("Nome o filtro del canale") },
+                                placeholder = { Text("%FHD%") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done))
+                        }
+                        item {
+                            val pattern = filterInput.trim()
+                            Action("Aggiungi filtro", tv, {
+                                changeFilters(filters + pattern)
+                                filterInput = ""
+                            }, Modifier.fillMaxWidth(), enabled = pattern.isNotEmpty() &&
+                                filters.none { it.equals(pattern, ignoreCase = true) })
+                        }
+                        if (filters.isEmpty()) item { Text("Nessun filtro attivo.") }
+                        items(filters.sorted(), key = { it }) { pattern ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.Text(pattern, Modifier.weight(1f), maxLines = 2)
+                                Action("Rimuovi filtro", tv, { changeFilters(filters - pattern) })
+                            }
                         }
                     }
                 }
