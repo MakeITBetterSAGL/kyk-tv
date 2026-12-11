@@ -11,12 +11,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -27,9 +28,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.Typeface
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,7 +51,6 @@ import androidx.tv.material3.darkColorScheme as tvDarkColorScheme
 internal val Background = Color(0xFF101113)
 private val SurfaceColor = Color(0xFF1C1E22)
 private val Foreground = Color(0xFFF5F5F7)
-private val Accent = Color(0xFFA7C7BD)
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<SessionViewModel>()
@@ -74,27 +78,24 @@ class MainActivity : ComponentActivity() {
             val session by model.session.collectAsStateWithLifecycle()
             val appearance = remember { AppearancePreferences(this) }
             val dark = when (appearance.theme) {
-                AppTheme.DARK -> true
+                AppTheme.DARK, AppTheme.DIM -> true
                 AppTheme.LIGHT -> false
                 AppTheme.SYSTEM -> isSystemInDarkTheme()
             }
-            val (primary, categorySurface, categoryText) = when (appearance.color) {
-                ThemeColor.BLUE -> if (dark) Triple(Color(0xFFAEC6F2), Color(0xFF28364D), Color(0xFFDDE8FF))
-                    else Triple(Color(0xFF3F5E91), Color(0xFFDCE6F8), Color(0xFF263E61))
-                ThemeColor.GREEN -> if (dark) Triple(Accent, Color(0xFF293A35), Color(0xFFD4E7DF))
-                    else Triple(Color(0xFF356457), Color(0xFFD2E5DC), Color(0xFF203B32))
-                ThemeColor.YELLOW -> if (dark) Triple(Color(0xFFF2D792), Color(0xFF443A23), Color(0xFFF7E8BF))
-                    else Triple(Color(0xFF6C561D), Color(0xFFF4E7BD), Color(0xFF4E401A))
-                ThemeColor.PINK -> if (dark) Triple(Color(0xFFE9BCCD), Color(0xFF48303B), Color(0xFFF9DBE8))
-                    else Triple(Color(0xFF854B62), Color(0xFFF5DFE8), Color(0xFF623549))
-            }
+            val dim = appearance.theme == AppTheme.DIM
+            val darkSurface = if (dim) Color(0xFF3B434C) else SurfaceColor
+            val lightSurface = Color(0xFFE6EAE6)
+            val primary = Color(if (dark) appearance.color.darkAccent else appearance.color.lightAccent)
+            val categorySurface = lerp(if (dark) darkSurface else lightSurface, primary, if (dark) 0.17f else 0.18f)
+            val categoryText = lerp(if (dark) Foreground else Color(0xFF18221E), primary, 0.32f)
             val colors = if (dark) darkColorScheme(
-                primary = primary, onPrimary = Background, background = Background, surface = SurfaceColor,
+                primary = primary, onPrimary = Background,
+                background = if (dim) Color(0xFF2A3037) else Background, surface = darkSurface,
                 onBackground = Foreground, onSurface = Foreground,
                 secondaryContainer = categorySurface, onSecondaryContainer = categoryText
             ) else lightColorScheme(
                 primary = primary, onPrimary = Color.White,
-                background = Color(0xFFF5F6F3), surface = Color(0xFFE6EAE6),
+                background = Color(0xFFF5F6F3), surface = lightSurface,
                 onBackground = Color(0xFF18221E), onSurface = Color(0xFF18221E),
                 secondaryContainer = categorySurface, onSecondaryContainer = categoryText
             )
@@ -105,11 +106,12 @@ class MainActivity : ComponentActivity() {
                 )
             }
             val density = LocalDensity.current
+            val typography = remember(appearance.font) { interfaceTypography(appearance.font) }
             CompositionLocalProvider(
                 LocalDensity provides Density(density.density * appearance.size.scale, density.fontScale),
                 LocalUiLanguage provides appearance.language
             ) {
-                MaterialTheme(colorScheme = colors) {
+                MaterialTheme(colorScheme = colors, typography = typography) {
                     TvTheme(colorScheme = tvDarkColorScheme(
                         primary = colors.primary, onPrimary = colors.onPrimary, background = colors.background,
                         onBackground = colors.onBackground, surface = colors.surface, onSurface = colors.onSurface,
@@ -137,6 +139,29 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+private fun interfaceTypography(font: InterfaceFont): Typography {
+    val defaults = Typography()
+    val name = font.family ?: return defaults
+    val family = FontFamily(Typeface(android.graphics.Typeface.create(name, android.graphics.Typeface.NORMAL)))
+    return defaults.copy(
+        displayLarge = defaults.displayLarge.copy(fontFamily = family),
+        displayMedium = defaults.displayMedium.copy(fontFamily = family),
+        displaySmall = defaults.displaySmall.copy(fontFamily = family),
+        headlineLarge = defaults.headlineLarge.copy(fontFamily = family),
+        headlineMedium = defaults.headlineMedium.copy(fontFamily = family),
+        headlineSmall = defaults.headlineSmall.copy(fontFamily = family),
+        titleLarge = defaults.titleLarge.copy(fontFamily = family),
+        titleMedium = defaults.titleMedium.copy(fontFamily = family),
+        titleSmall = defaults.titleSmall.copy(fontFamily = family),
+        bodyLarge = defaults.bodyLarge.copy(fontFamily = family),
+        bodyMedium = defaults.bodyMedium.copy(fontFamily = family),
+        bodySmall = defaults.bodySmall.copy(fontFamily = family),
+        labelLarge = defaults.labelLarge.copy(fontFamily = family),
+        labelMedium = defaults.labelMedium.copy(fontFamily = family),
+        labelSmall = defaults.labelSmall.copy(fontFamily = family)
+    )
 }
 
 @Composable
@@ -167,14 +192,6 @@ internal fun SearchAction(tv: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun FavoriteAction(tv: Boolean, favorite: Boolean, onClick: () -> Unit) {
-    CompactAction(tv, onClick, Modifier, true, favorite, false, icon = true) {
-        Icon(Icons.Default.Star, ui(if (favorite) "Rimuovi dai preferiti" else "Aggiungi ai preferiti"),
-            Modifier.size(17.dp), tint = if (tv) TvContentColor.current else LocalContentColor.current)
-    }
-}
-
-@Composable
 private fun HeaderIcon(tv: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     CompactAction(tv, onClick, Modifier, true, false, false, icon = true) {
         Icon(
@@ -185,9 +202,10 @@ private fun HeaderIcon(tv: Boolean, icon: androidx.compose.ui.graphics.vector.Im
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 internal fun CompactAction(
     tv: Boolean, onClick: () -> Unit, modifier: Modifier, enabled: Boolean, selected: Boolean,
-    category: Boolean, icon: Boolean = false, content: @Composable () -> Unit
+    category: Boolean, icon: Boolean = false, onLongClick: (() -> Unit)? = null, content: @Composable () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(7.dp)
@@ -203,13 +221,23 @@ internal fun CompactAction(
     }
     val padding = PaddingValues(horizontal = if (icon) 10.dp else 13.dp, vertical = 6.dp)
     if (tv) {
-        TvButton(onClick = onClick, modifier = modifier, enabled = enabled,
+        TvButton(onClick = onClick, onLongClick = onLongClick, modifier = modifier, enabled = enabled,
             shape = TvButtonDefaults.shape(shape), contentPadding = padding,
+            scale = TvButtonDefaults.scale(focusedScale = 1f),
             colors = TvButtonDefaults.colors(
                 containerColor = container, contentColor = foreground,
-                focusedContainerColor = colors.primary, focusedContentColor = colors.onPrimary
+                focusedContainerColor = if (selected) lerp(colors.primary, colors.onPrimary, 0.12f) else colors.primary,
+                focusedContentColor = colors.onPrimary
             )) {
             content()
+        }
+    } else if (onLongClick != null) {
+        Surface(modifier, shape = shape, color = container, contentColor = foreground) {
+            Box(
+                Modifier.combinedClickable(enabled = enabled, role = Role.Button,
+                    onClick = onClick, onLongClick = onLongClick).padding(padding),
+                contentAlignment = Alignment.Center
+            ) { content() }
         }
     } else {
         Button(onClick = onClick, modifier = modifier, enabled = enabled, shape = shape, contentPadding = padding,

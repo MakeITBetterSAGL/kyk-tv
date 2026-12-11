@@ -59,7 +59,10 @@ internal data class Playback(
 
 @OptIn(UnstableApi::class)
 @Composable
-internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean, window: Window, close: () -> Unit) {
+internal fun FullscreenPlayer(
+    account: Account, playback: Playback, tv: Boolean, window: Window,
+    openGuide: (() -> Unit)? = null, close: () -> Unit
+) {
     val context = LocalContext.current
     val language = LocalUiLanguage.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -201,6 +204,7 @@ internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean,
     }.distinctBy { it.first }.sortedBy { it.first }
     val hasQuality = qualities.distinct().size > 1 || videoTracks.size > 1
     val canOpenQuality by rememberUpdatedState(hasQuality)
+    val showGuide by rememberUpdatedState(openGuide)
     fun openQuality() { if (hasQuality) qualityMenu = true }
     Box(Modifier.fillMaxSize().background(Color.Black).keepScreenOnWhilePlaying(player).onPreviewKeyEvent {
         val event = it.nativeKeyEvent
@@ -215,6 +219,10 @@ internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean,
                 configuration.setLocale(java.util.Locale.forLanguageTag(language.tag))
                 object : PlayerView(viewContext.createConfigurationContext(configuration)) {
                     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+                        if (showGuide != null && event.keyCode == android.view.KeyEvent.KEYCODE_GUIDE) {
+                            if (event.action == android.view.KeyEvent.ACTION_UP) showGuide?.invoke()
+                            return true
+                        }
                         if (canOpenQuality && event.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
                             if (event.action == android.view.KeyEvent.ACTION_UP) qualityMenu = true
                             return true
@@ -249,6 +257,7 @@ internal fun FullscreenPlayer(account: Account, playback: Playback, tv: Boolean,
                     Modifier.weight(1f).background(Color.Black.copy(alpha = 0.75f)).padding(8.dp),
                     color = Color.White, style = MaterialTheme.typography.titleMedium)
                 if (hasQuality) Action("Risoluzione", tv, { openQuality() })
+                if (openGuide != null) Action("Guida TV", tv, openGuide)
             }
         }
         if (failure) {

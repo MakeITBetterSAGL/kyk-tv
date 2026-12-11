@@ -13,6 +13,24 @@ import org.junit.Test
 
 class XtreamTest {
     @Test
+    fun fetchesGuideAndDecodesProviderTextAndTimestamps() = withProvider { server, repository ->
+        server.enqueue(MockResponse().setBody("""
+            {"epg_listings":[{"title":"Tm90aXppYXJpbw==","description":"News bulletin",
+            "start_timestamp":"1735041600","stop_timestamp":1735045200000},
+            {"title":"Sport in diretta","start_timestamp":1735045200}]}
+        """.trimIndent()))
+        val account = Account.create(server.url("/").toString(), "user", "password")
+        val programs = runBlocking { repository.guide(account, 42, 8) }
+        assertEquals(listOf("Notiziario", "Sport in diretta"), programs.map { it.title })
+        assertEquals(1735045200L, programs.first().endSeconds)
+        assertEquals("News bulletin", programs.first().description)
+        val request = requireNotNull(server.takeRequest().requestUrl)
+        assertEquals("get_short_epg", request.queryParameter("action"))
+        assertEquals("42", request.queryParameter("stream_id"))
+        assertEquals("8", request.queryParameter("limit"))
+    }
+
+    @Test
     fun rejectsUnsupportedAndAmbiguousProviderUrls() {
         for (url in listOf(
             "ftp://provider.example", "http:provider.example",

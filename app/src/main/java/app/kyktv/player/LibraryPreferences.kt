@@ -6,15 +6,29 @@ import androidx.compose.runtime.mutableStateOf
 import java.security.MessageDigest
 
 internal enum class AppTheme(val label: String) {
-    DARK("Scuro"), LIGHT("Chiaro"), SYSTEM("Sistema")
+    DARK("Scuro"), DIM("Intermedio"), LIGHT("Chiaro"), SYSTEM("Sistema")
 }
 
-internal enum class ThemeColor(val label: String) {
-    BLUE("Blu"), GREEN("Verde"), YELLOW("Giallo"), PINK("Rosa soft")
+internal enum class ThemeColor(val label: String, val darkAccent: Long, val lightAccent: Long) {
+    BLUE("Blu", 0xFFAEC6F2, 0xFF3F5E91), GREEN("Verde", 0xFFA7C7BD, 0xFF356457),
+    YELLOW("Giallo", 0xFFF2D792, 0xFF6C561D), PINK("Rosa soft", 0xFFE9BCCD, 0xFF854B62),
+    INDIGO("Indaco", 0xFFBDC4FA, 0xFF494F95), VIOLET("Viola", 0xFFD6BAF2, 0xFF684582),
+    LAVENDER("Lavanda", 0xFFDCCBF1, 0xFF6B547F), TEAL("Petrolio", 0xFF9FD4DB, 0xFF286270),
+    TURQUOISE("Turchese", 0xFF83DED4, 0xFF17685F), MINT("Menta", 0xFFB1DEBE, 0xFF376747),
+    OLIVE("Oliva", 0xFFCDD49A, 0xFF515D29), AMBER("Ambra", 0xFFF1CB90, 0xFF78501C),
+    CORAL("Corallo", 0xFFF4B4AA, 0xFF8A4439), COPPER("Rame", 0xFFDFB19B, 0xFF804C36)
 }
 
 internal enum class InterfaceSize(val label: String, val scale: Float) {
     SMALL("Piccolo", .85f), COMPACT("Compatto", .93f), NORMAL("Normale", 1f), LARGE("Grande", 1.12f)
+}
+
+internal enum class InterfaceFont(val label: String, val family: String?) {
+    SYSTEM("Predefinito", null), CONDENSED("Condensato", "sans-serif-condensed"),
+    MEDIUM("Medio", "sans-serif-medium"), LIGHT("Leggero", "sans-serif-light"),
+    BOLD("Nero", "sans-serif-black"), SERIF("Con grazie", "serif"),
+    MONO("Monospaziato", "monospace"), SERIF_MONO("Monospaziato con grazie", "serif-monospace"),
+    SMALL_CAPS("Maiuscoletto", "sans-serif-smallcaps"), CASUAL("Informale", "casual")
 }
 
 internal enum class CategoryLayout(val label: String) {
@@ -40,6 +54,16 @@ internal class AppearancePreferences(context: Context) {
     private val currentLanguage = mutableStateOf(
         UiLanguage.entries.firstOrNull { it.tag == preferences.getString("language", null) } ?: UiLanguage.IT
     )
+    private val currentFont = mutableStateOf(
+        InterfaceFont.entries.firstOrNull { it.name == preferences.getString("font", null) } ?: InterfaceFont.SYSTEM
+    )
+
+    var font: InterfaceFont
+        get() = currentFont.value
+        set(value) {
+            currentFont.value = value
+            preferences.edit().putString("font", value.name).apply()
+        }
 
     var language: UiLanguage
         get() = currentLanguage.value
@@ -97,6 +121,18 @@ internal class LibraryPreferences(context: Context, account: Account) {
         get() = preferences.getBoolean("$accountKey/channel_numbers", false)
         set(value) { preferences.edit().putBoolean("$accountKey/channel_numbers", value).apply() }
 
+    var showChannelLogos: Boolean
+        get() = preferences.getBoolean("$accountKey/channel_logos", true)
+        set(value) { preferences.edit().putBoolean("$accountKey/channel_logos", value).apply() }
+
+    var epgEnabled: Boolean
+        get() = preferences.getBoolean("$accountKey/epg_enabled", true)
+        set(value) { preferences.edit().putBoolean("$accountKey/epg_enabled", value).apply() }
+
+    var epgLimit: Int
+        get() = preferences.getInt("$accountKey/epg_limit", 8)
+        set(value) { preferences.edit().putInt("$accountKey/epg_limit", value).apply() }
+
     var categoryLayout: CategoryLayout
         get() = CategoryLayout.entries.firstOrNull { it.name == preferences.getString("$accountKey/layout", null) }
             ?: CategoryLayout.TOP
@@ -108,7 +144,7 @@ internal class LibraryPreferences(context: Context, account: Account) {
         set(value) { preferences.edit().putString("$accountKey/refresh", value.name).apply() }
 
     var groupChannels: Boolean
-        get() = preferences.getBoolean("$accountKey/group_channels", false)
+        get() = preferences.getBoolean("$accountKey/group_channels", true)
         set(value) { preferences.edit().putBoolean("$accountKey/group_channels", value).apply() }
 
     var quality: ChannelQuality

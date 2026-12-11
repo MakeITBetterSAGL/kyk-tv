@@ -2,8 +2,32 @@ package app.kyktv.player
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import com.google.gson.JsonPrimitive
 
 class ChannelQualityTest {
+    @Test
+    fun readsResolutionMetadataAndRegionPrefixedNames() {
+        val groups = groupLiveChannels(listOf(
+            Channel(1, "IT FHD Sky Sport Uno", "mixed"),
+            Channel(2, "Sky Sport Uno", "mixed", resolution = JsonPrimitive("3840x2160"))
+        ))
+        assertEquals(listOf(ChannelQuality.FULL_HD, ChannelQuality.UHD), groups.getValue(1L).variants.map { it.quality })
+    }
+
+    @Test
+    fun readsQualityFromCategoryAndUsesSharedEpgForAliases() {
+        val groups = groupLiveChannels(
+            listOf(
+                Channel(1, "IT: Sky Sport Uno", "hd", epgChannelId = "SkySportUno.it"),
+                Channel(2, "Sky Sport One [H.265]", "fhd", epgChannelId = "SKYSPORTUNO.IT"),
+                Channel(3, "Sky Sport 24", "fhd", epgChannelId = "SkySportUno.it")
+            ),
+            listOf(Category("hd", "Sport HD"), Category("fhd", "Sport FHD"))
+        )
+        assertEquals(listOf(1L, 2L), groups.getValue(1L).variants.map { it.channel.id })
+        assertEquals(listOf(ChannelQuality.HD, ChannelQuality.FULL_HD), groups.getValue(1L).variants.map { it.quality })
+    }
+
     @Test
     fun groupsSkySportWithoutMergingDifferentChannels() {
         val groups = groupLiveChannels(listOf(

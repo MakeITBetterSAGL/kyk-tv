@@ -54,7 +54,9 @@ data class Channel(
     @SerializedName("category_id") val categoryId: String?,
     @SerializedName("container_extension") val extension: String? = null,
     @SerializedName("num") val number: String? = null,
-    @SerializedName("stream_icon") val logo: String? = null
+    @SerializedName("stream_icon") val logo: String? = null,
+    @SerializedName("epg_channel_id") val epgChannelId: String? = null,
+    @SerializedName(value = "resolution", alternate = ["video_resolution", "quality"]) val resolution: JsonElement? = null
 )
 
 data class Catalog(val categories: List<Category>, val channels: List<Channel>) {
@@ -98,6 +100,12 @@ internal interface XtreamApi {
     suspend fun series(
         @Query("series_id") id: Long, @Query("username") username: String, @Query("password") password: String
     ): SeriesResponse
+
+    @GET("player_api.php?action=get_short_epg")
+    suspend fun epg(
+        @Query("stream_id") id: Long, @Query("limit") limit: Int,
+        @Query("username") username: String, @Query("password") password: String
+    ): EpgResponse
 }
 
 class AccountRejected : Exception()
@@ -106,6 +114,12 @@ class XtreamRepository(
     private val client: OkHttpClient = OkHttpClient.Builder().followRedirects(false).build()
 ) {
     private val gson = Gson()
+
+    internal suspend fun guide(account: Account, id: Long, limit: Int): List<Program> =
+        api(account).epg(id, limit, account.username, account.password).listings.orEmpty()
+            .filterNotNull().mapNotNull(EpgEntry::program).distinct()
+            .sortedWith(compareBy({ it.startSeconds ?: Long.MAX_VALUE }, { it.start }))
+            .take(limit)
 
     private fun api(account: Account): XtreamApi =
         Retrofit.Builder()

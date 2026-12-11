@@ -48,7 +48,7 @@ import kotlin.time.Duration.Companion.hours
 private enum class SettingsPage(val label: String) {
     MENU("Impostazioni"), CATALOGS("Attivazione cataloghi"), CATEGORIES("Gestione categorie"),
     DISPLAY("Visualizzazione"), REFRESH("Aggiornamento cataloghi"),
-    PROVIDER("Gestione provider Xtream"), PLAYBACK("Riproduzione")
+    PROVIDER("Gestione provider Xtream"), PLAYBACK("Riproduzione"), EPG("Guida TV (EPG)")
 }
 
 private const val FAVORITES = "\u0000favorites"
@@ -86,6 +86,11 @@ internal fun LibraryScreen(
     val hidden = remember(prefs) { mutableStateMapOf(*CatalogSection.entries.map { it to prefs.hidden(it) }.toTypedArray()) }
     val enabled = remember(prefs) { mutableStateMapOf(*CatalogSection.entries.map { it to prefs.enabled(it) }.toTypedArray()) }
     var showNumbers by remember(prefs) { mutableStateOf(prefs.showChannelNumbers) }
+    var showLogos by remember(prefs) { mutableStateOf(prefs.showChannelLogos) }
+    var epgEnabled by remember(prefs) { mutableStateOf(prefs.epgEnabled) }
+    var epgLimit by remember(prefs) { mutableIntStateOf(prefs.epgLimit) }
+    var guideOpen by remember { mutableStateOf(false) }
+    var guideChannel by remember { mutableStateOf<Long?>(null) }
     var categoryLayout by remember(prefs) { mutableStateOf(prefs.categoryLayout) }
     var groupChannels by remember(prefs) { mutableStateOf(prefs.groupChannels) }
     var quality by remember(prefs) { mutableStateOf(prefs.quality) }
@@ -129,10 +134,8 @@ internal fun LibraryScreen(
     val series = catalogs[CatalogSection.SERIES]?.getOrNull()?.channels?.firstOrNull { it.id == seriesId }
     val seasonResult = seriesId?.let { seriesDetails[it] }
     val liveCatalog = catalogs[CatalogSection.LIVE]?.getOrNull()
-    val allGroups = remember(liveCatalog, hidden[CatalogSection.LIVE]) {
-        groupLiveChannels(liveCatalog?.let { catalog ->
-            catalog.channels.filter { catalog.channelCategory(it) !in hidden[CatalogSection.LIVE].orEmpty() }
-        }.orEmpty())
+    val allGroups = remember(liveCatalog) {
+        groupLiveChannels(liveCatalog?.channels.orEmpty(), liveCatalog?.categories.orEmpty())
     }
     val variantsById = remember(allGroups) {
         allGroups.values.flatMap { group -> group.variants.map { it.channel.id to group.variants } }.toMap()
@@ -144,16 +147,26 @@ internal fun LibraryScreen(
                 ?: categories.firstOrNull { it.id !in hidden[activeSection].orEmpty() }?.id
         }
     } else category
-    val groups = remember(liveCatalog, groupChannels, activeSection, selectedCategory, query.isBlank(), allGroups) {
+    val visibleLive = remember(liveCatalog, hidden[CatalogSection.LIVE]) {
+        liveCatalog?.let { catalog ->
+            catalog.channels.filter { catalog.channelCategory(it) !in hidden[CatalogSection.LIVE].orEmpty() }
+        }.orEmpty()
+    }
+    val groups = remember(liveCatalog, groupChannels, activeSection, selectedCategory, query.isBlank(), allGroups, visibleLive) {
         if (!groupChannels || activeSection != CatalogSection.LIVE) emptyMap()
-        else if (query.isNotBlank() || selectedCategory == FAVORITES) allGroups
-        else allGroups.values.mapNotNull { group ->
-            val anchor = group.variants.firstOrNull { liveCatalog?.channelCategory(it.channel) == selectedCategory }
+        else {
+            val visibleIds = visibleLive.mapNotNull { it.id }.toSet()
+            allGroups.values.mapNotNull { group ->
+            val anchor = group.variants.firstOrNull {
+                it.channel.id in visibleIds && (query.isNotBlank() || selectedCategory == FAVORITES ||
+                    liveCatalog?.channelCategory(it.channel) == selectedCategory)
+            }
                 ?.channel ?: return@mapNotNull null
             val id = requireNotNull(anchor.id)
             id to group.copy(display = group.display.copy(id = id, categoryId = anchor.categoryId,
                 number = anchor.number, logo = anchor.logo ?: group.display.logo))
-        }.toMap()
+            }.toMap()
+        }
     }
 
     fun setHiddenCategories(ids: Set<String>) {
@@ -231,7 +244,13 @@ internal fun LibraryScreen(
         }
     }
     playback?.let {
-        FullscreenPlayer(account, it, tv, window) { playback = null }
+        FullscreenPlayer(account, it, tv, window, openGuide = if (it.live && epgEnabled) ({
+            guideChannel = it.id
+            guideOpen = true
+        }) else null) { playback = null }
+        if (guideOpen) GuideDialog(tv, account, repository, visibleLive, variantsById, guideChannel, epgLimit) {
+            guideOpen = false
+        }
         return
     }
 
@@ -246,6 +265,25 @@ internal fun LibraryScreen(
                 refreshInterval = it
                 prefs.refreshInterval = it
             }, refreshing, refreshMessage,
+            showLogos = showLogos,
+            toggleLogos = {
+                showLogos = !showLogos
+                prefs.showChannelLogos = showLogos
+            },
+            epgEnabled = epgEnabled,
+            toggleEpg = {
+                epgEnabled = !epgEnabled
+                prefs.epgEnabled = epgEnabled
+            },
+            epgLimit = epgLimit,
+            changeEpgLimit = {
+                epgLimit = it
+                prefs.epgLimit = it
+            },
+            openGuide = {
+                guideChannel = null
+                guideOpen = true
+            },
             account = account,
             editProvider = editProvider,
             grouped = groupChannels,
@@ -299,6 +337,9 @@ internal fun LibraryScreen(
                 dismissButton = { Action("Annulla", tv, { confirmSignOut = false }) }
             )
         }
+        if (guideOpen) GuideDialog(tv, account, repository, visibleLive, variantsById, guideChannel, epgLimit) {
+            guideOpen = false
+        }
         return
     }
 
@@ -338,6 +379,7 @@ internal fun LibraryScreen(
             },
             credentialsSaved = session.credentialsSaved,
             showNumbers = showNumbers,
+            showLogos = showLogos,
             categoryLayout = categoryLayout,
             searching = searching,
             query = query,
@@ -370,7 +412,7 @@ internal fun LibraryScreen(
                 when (activeSection) {
                     CatalogSection.LIVE -> {
                         val title = item.displayName(showNumbers)
-                        val variants = variantsById[id].orEmpty().map {
+                    val variants = variantsById[id].orEmpty().map {
                             StreamVariant(requireNotNull(it.channel.id), it.quality)
                         }
                         playback = Playback(title, "live", id, variants = variants, preference = quality,
@@ -400,6 +442,7 @@ private fun CatalogScreen(
     onCategory: (String?) -> Unit,
     credentialsSaved: Boolean,
     showNumbers: Boolean,
+    showLogos: Boolean,
     categoryLayout: CategoryLayout,
     searching: Boolean,
     query: String,
@@ -496,7 +539,7 @@ private fun CatalogScreen(
                                 val focus = if (shouldRestore) Modifier.focusRequester(restore) else Modifier
                                 if (live) {
                                     val favorite = item.id in favorites || groups[item.id]?.variants?.any { it.channel.id in favorites } == true
-                                    LiveTile(item, tv, showNumbers, favorite, logoLoader, providerUrl, focus,
+                                    LiveTile(item, tv, showNumbers, showLogos, favorite, logoLoader, providerUrl, focus,
                                         { open(item) }, { toggleFavorite(item) })
                                 } else {
                                     Action(item.name.orEmpty(), tv, { open(item) },
@@ -549,29 +592,43 @@ private fun VerticalCategories(
 
 @Composable
 private fun LiveTile(
-    item: Channel, tv: Boolean, showNumber: Boolean, favorite: Boolean, loader: ImageLoader,
+    item: Channel, tv: Boolean, showNumber: Boolean, showLogo: Boolean, favorite: Boolean, loader: ImageLoader,
     providerUrl: HttpUrl, focus: Modifier, play: () -> Unit, toggle: () -> Unit
 ) {
-    val logo = remember(item.logo, providerUrl) {
-        item.logo?.takeIf { it.isNotBlank() }?.let(providerUrl::resolve)
+    var menu by remember { mutableStateOf(false) }
+    val logo = remember(item.logo, providerUrl, showLogo) {
+        item.logo?.takeIf { showLogo && it.isNotBlank() }?.let(providerUrl::resolve)
             ?.takeIf { (!providerUrl.isHttps || it.isHttps) && it.username.isEmpty() && it.password.isEmpty() }
     }
-    Column(Modifier.focusGroup(), horizontalAlignment = Alignment.CenterHorizontally) {
-        CompactAction(tv, play, Modifier.fillMaxWidth().heightIn(min = 74.dp).then(focus), true, false, false) {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    CompactAction(tv, play, Modifier.fillMaxWidth().heightIn(min = if (tv) 48.dp else 46.dp).then(focus),
+        true, false, false, onLongClick = { menu = true }) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
                 if (logo != null) {
                     AsyncImage(logo.toString(), contentDescription = null, imageLoader = loader,
-                        modifier = Modifier.fillMaxWidth().height(if (tv) 46.dp else 34.dp))
+                        modifier = Modifier.size(if (tv) 34.dp else 22.dp))
                 }
                 val label = item.displayName(showNumber)
-                if (tv) androidx.tv.material3.Text(label, maxLines = 2, style = MaterialTheme.typography.labelMedium,
+                if (tv) androidx.tv.material3.Text(label, Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.labelMedium,
                     overflow = TextOverflow.Ellipsis)
                 else androidx.compose.material3.Text(
-                    label, maxLines = 2, style = MaterialTheme.typography.labelSmall, overflow = TextOverflow.Ellipsis
+                    label, Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.labelSmall, overflow = TextOverflow.Ellipsis
                 )
             }
-        }
-        FavoriteAction(tv, favorite, toggle)
+    }
+    if (menu) {
+        val actionFocus = remember { FocusRequester() }
+        AlertDialog(
+            onDismissRequest = { menu = false },
+            title = { Text(item.name.orEmpty()) },
+            confirmButton = {
+                Action(if (favorite) "Rimuovi dai preferiti" else "Aggiungi ai preferiti", tv, {
+                    menu = false
+                    toggle()
+                }, Modifier.focusRequester(actionFocus))
+                LaunchedEffect(tv) { if (tv) actionFocus.requestFocus() }
+            }
+        )
     }
 }
 
@@ -628,6 +685,13 @@ private fun LibrarySettings(
     changeInterval: (RefreshInterval) -> Unit,
     refreshing: Boolean,
     refreshMessage: String?,
+    showLogos: Boolean,
+    toggleLogos: () -> Unit,
+    epgEnabled: Boolean,
+    toggleEpg: () -> Unit,
+    epgLimit: Int,
+    changeEpgLimit: (Int) -> Unit,
+    openGuide: () -> Unit,
     account: Account,
     editProvider: () -> Unit,
     grouped: Boolean,
@@ -699,6 +763,12 @@ private fun LibrarySettings(
                         }
                     }
                     SettingsPage.DISPLAY -> {
+                        item { ToggleSetting(tv, "Mostra loghi dei canali", showLogos, toggleLogos) }
+                        item { Text("Carattere dell’interfaccia", style = MaterialTheme.typography.titleSmall) }
+                        items(InterfaceFont.entries) { option ->
+                            CategoryAction(tv, option.label, option == appearance.font, Modifier.fillMaxWidth(),
+                                { appearance.font = option })
+                        }
                         item { Text("Lingua", style = MaterialTheme.typography.titleSmall) }
                         items(UiLanguage.entries) { option ->
                             CategoryAction(tv, option.label, option == appearance.language, Modifier.fillMaxWidth(),
@@ -752,6 +822,17 @@ private fun LibrarySettings(
                         items(ChannelQuality.entries) { option ->
                             CategoryAction(tv, option.label, option == quality, Modifier.fillMaxWidth(),
                                 { changeQuality(option) })
+                        }
+                    }
+                    SettingsPage.EPG -> {
+                        item { ToggleSetting(tv, "Attiva guida TV", epgEnabled, toggleEpg) }
+                        if (epgEnabled) {
+                            item { Text("Programmi per canale", style = MaterialTheme.typography.titleSmall) }
+                            items(listOf(4, 8, 16)) { limit ->
+                                CategoryAction(tv, limit.toString(), limit == epgLimit, Modifier.fillMaxWidth(),
+                                    { changeEpgLimit(limit) })
+                            }
+                            item { Action("Apri guida TV", tv, openGuide, Modifier.fillMaxWidth()) }
                         }
                     }
                 }
