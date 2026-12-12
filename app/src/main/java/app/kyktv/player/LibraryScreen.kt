@@ -1,8 +1,5 @@
 package app.kyktv.player
 
-import androidx.compose.foundation.Image
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.graphics.ColorFilter
 
 import android.view.Window
 import android.os.SystemClock
@@ -31,6 +28,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
@@ -148,6 +150,7 @@ internal fun LibraryScreen(
         }
     )) { mutableStateOf<Playback?>(null) }
     var returnItem by rememberSaveable { mutableStateOf<Long?>(null) }
+    var activeChannels by remember(account) { mutableStateOf(emptyList<Channel>()) }
     var returnEpisode by rememberSaveable { mutableStateOf<Long?>(null) }
     var confirmSignOut by remember { mutableStateOf(false) }
     val activeSection = if (enabled[section] == true) section else CatalogSection.LIVE
@@ -283,10 +286,20 @@ internal fun LibraryScreen(
         }
     }
     playback?.let {
-        FullscreenPlayer(account, it, tv, window, openGuide = if (it.live && epgEnabled) ({
+        key(it.id) { FullscreenPlayer(account, it, tv, window, openGuide = if (it.live && epgEnabled) ({
             guideChannel = it.id
             guideOpen = true
-        }) else null) { playback = null }
+        }) else null, zap = if (it.live) ({ step ->
+            val index = activeChannels.indexOfFirst { channel -> channel.id == it.id }
+            val next = if (index >= 0) activeChannels.getOrNull(index + step) else null
+            next?.id?.let { id ->
+                returnItem = id
+                playback = Playback(next.displayName(showNumbers), "live", id,
+                    variants = variantsById[id].orEmpty().map { variant ->
+                        StreamVariant(requireNotNull(variant.channel.id), variant.quality)
+                    }, preference = quality, preferListedStream = !groupChannels)
+            }
+        }) else null) { playback = null } }
         if (guideOpen) GuideDialog(tv, account, repository, visibleLive, variantsById, guideChannel, epgLimit) {
             guideOpen = false
         }
@@ -443,6 +456,12 @@ internal fun LibraryScreen(
                 if (!searching) query = ""
             },
             groups = groups,
+            hideCategory = { id ->
+                val updated = hidden[activeSection].orEmpty() + id
+                hidden[activeSection] = updated
+                prefs.setHidden(activeSection, updated)
+                if (category == id) category = null
+            },
             liveItems = liveItems,
             favorites = favorites,
             logoLoader = logoLoader,
@@ -458,11 +477,12 @@ internal fun LibraryScreen(
                 settingsSection = activeSection
                 settings = SettingsPage.MENU
             },
-            open = { item ->
+            open = { item, channels ->
                 val id = requireNotNull(item.id)
                 returnItem = id
                 when (activeSection) {
                     CatalogSection.LIVE -> {
+                        activeChannels = channels
                         val title = item.displayName(showNumbers)
                     val variants = variantsById[id].orEmpty().map {
                             StreamVariant(requireNotNull(it.channel.id), it.quality)
@@ -502,6 +522,7 @@ private fun CatalogScreen(
     onQuery: (String) -> Unit,
     toggleSearch: () -> Unit,
     groups: Map<Long, ChannelGroup>,
+    hideCategory: (String) -> Unit,
     liveItems: List<Channel>,
     favorites: Set<Long>,
     logoLoader: ImageLoader,
@@ -511,7 +532,7 @@ private fun CatalogScreen(
     onReturnFocus: () -> Unit,
     retry: () -> Unit,
     settings: () -> Unit,
-    open: (Channel) -> Unit
+    open: (Channel, List<Channel>) -> Unit
 ) {
     val initial = remember { FocusRequester() }
     val restore = remember { FocusRequester() }
@@ -561,9 +582,9 @@ private fun CatalogScreen(
         if (live) {
             val favorite = item.id in favorites || groups[item.id]?.variants?.any { it.channel.id in favorites } == true
             LiveTile(item, tv, showNumbers, showLogos, favorite, logoLoader, providerUrl, focus.then(extra),
-                { open(item) }, { toggleFavorite(item) })
+                { open(item, content) }, { toggleFavorite(item) })
         } else {
-            Action(item.name.orEmpty(), tv, { open(item) }, Modifier.fillMaxWidth().heightIn(min = 48.dp).then(focus).then(extra))
+            Action(item.name.orEmpty(), tv, { open(item, content) }, Modifier.fillMaxWidth().heightIn(min = 48.dp).then(focus).then(extra))
         }
         if (shouldRestore) LaunchedEffect(item.id) {
             withFrameNanos {}
@@ -600,14 +621,15 @@ private fun CatalogScreen(
                         CategoryShortcut(tv, live, category, Modifier, onCategory)
                     }
                     items(categories, key = { requireNotNull(it.id) }) { item ->
-                        CategoryAction(tv, item.name.orEmpty(), item.id == category,
-                            Modifier.widthIn(max = 220.dp), { onCategory(item.id) })
+                        HideableCategory(tv, item, item.id == category, Modifier.widthIn(max = 220.dp), hideCategory) {
+                            onCategory(item.id)
+                        }
                     }
                 }
             }
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (categoryLayout == CategoryLayout.LEFT) {
-                    VerticalCategories(tv, live, categories, category, categoryWidth, onCategory)
+                    VerticalCategories(tv, live, categories, category, categoryWidth, onCategory, hideCategory)
                 }
                 if (accordion) {
                     val shortcut = if (live) Category(FAVORITES, "Preferiti") else Category(ALL_CATEGORIES, "Tutte")
@@ -631,7 +653,7 @@ private fun CatalogScreen(
                                     if (visible.none { it.key == firstId }) accordionState.requestScrollToItem(headerIndex + 1)
                                     true
                                 } else Modifier
-                                CategoryAction(tv, header.name.orEmpty(), expanded, Modifier.fillMaxWidth().then(focus).then(down)) {
+                                HideableCategory(tv, header, expanded, Modifier.fillMaxWidth().then(focus).then(down), hideCategory) {
                                     lastOpen = id
                                     onCategory(if (expanded) null else id)
                                 }
@@ -693,7 +715,7 @@ private fun CatalogScreen(
                     }
                 }
                 if (categoryLayout == CategoryLayout.RIGHT) {
-                    VerticalCategories(tv, live, categories, category, categoryWidth, onCategory)
+                    VerticalCategories(tv, live, categories, category, categoryWidth, onCategory, hideCategory)
                 }
             }
         }
@@ -721,7 +743,7 @@ private fun CategoryShortcut(
 @Composable
 private fun VerticalCategories(
     tv: Boolean, live: Boolean, categories: List<Category>, category: String?,
-    width: androidx.compose.ui.unit.Dp, select: (String?) -> Unit
+    width: androidx.compose.ui.unit.Dp, select: (String?) -> Unit, hide: (String) -> Unit
 ) {
     LazyColumn(
         Modifier.width(width).fillMaxHeight().focusGroup(),
@@ -729,8 +751,22 @@ private fun VerticalCategories(
     ) {
         item { CategoryShortcut(tv, live, category, Modifier.fillMaxWidth(), select) }
         items(categories, key = { requireNotNull(it.id) }) { item ->
-            CategoryAction(tv, item.name.orEmpty(), item.id == category, Modifier.fillMaxWidth(), { select(item.id) })
+            HideableCategory(tv, item, item.id == category, Modifier.fillMaxWidth(), hide) { select(item.id) }
         }
+    }
+}
+
+@Composable
+private fun HideableCategory(
+    tv: Boolean, item: Category, selected: Boolean, modifier: Modifier, hide: (String) -> Unit, select: () -> Unit
+) {
+    val id = requireNotNull(item.id)
+    val longClick = if (id == FAVORITES || id == ALL_CATEGORIES) null else ({ hide(id) })
+    val remotePress = if (longClick != null) remoteLongPress(tv, select, longClick) else Modifier
+    CompactAction(tv, select, modifier.then(remotePress), true, selected, true, onLongClick = longClick) {
+        val label = if (selected) "✓ ${item.name.orEmpty()}" else item.name.orEmpty()
+        if (tv) androidx.tv.material3.Text(ui(label), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        else Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -740,28 +776,7 @@ private fun LiveTile(
     providerUrl: HttpUrl, focus: Modifier, play: () -> Unit, toggle: () -> Unit
 ) {
     var menu by remember { mutableStateOf(false) }
-    var armedKey by remember { mutableIntStateOf(-1) }
-    val remotePress = if (tv) Modifier.onPreviewKeyEvent {
-        val event = it.nativeKeyEvent
-        when (event.keyCode) {
-            android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER,
-            android.view.KeyEvent.KEYCODE_NUMPAD_ENTER, android.view.KeyEvent.KEYCODE_BUTTON_A -> {
-                when (event.action) {
-                    android.view.KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) armedKey = event.keyCode
-                    android.view.KeyEvent.ACTION_UP -> if (armedKey == event.keyCode) {
-                        armedKey = -1
-                        if (!event.isCanceled) {
-                            if (event.eventTime - event.downTime >= android.view.ViewConfiguration.getLongPressTimeout()) {
-                                menu = true
-                            } else play()
-                        }
-                    }
-                }
-                true
-            }
-            else -> false
-        }
-    } else Modifier
+    val remotePress = remoteLongPress(tv, play) { menu = true }
     val logo = remember(item.logo, providerUrl, showLogo) {
         item.logo?.takeIf { showLogo && it.isNotBlank() }?.let(providerUrl::resolve)
             ?.takeIf { (!providerUrl.isHttps || it.isHttps) && it.username.isEmpty() && it.password.isEmpty() }
@@ -800,6 +815,32 @@ private fun LiveTile(
 }
 
 @Composable
+private fun remoteLongPress(tv: Boolean, click: () -> Unit, longClick: () -> Unit): Modifier {
+    var armedKey by remember { mutableIntStateOf(-1) }
+    return if (tv) Modifier.onPreviewKeyEvent {
+        val event = it.nativeKeyEvent
+        when (event.keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER,
+            android.view.KeyEvent.KEYCODE_NUMPAD_ENTER, android.view.KeyEvent.KEYCODE_BUTTON_A -> {
+                when (event.action) {
+                    android.view.KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) armedKey = event.keyCode
+                    android.view.KeyEvent.ACTION_UP -> if (armedKey == event.keyCode) {
+                        armedKey = -1
+                        if (!event.isCanceled) {
+                            if (event.eventTime - event.downTime >= android.view.ViewConfiguration.getLongPressTimeout()) {
+                                longClick()
+                            } else click()
+                        }
+                    }
+                }
+                true
+            }
+            else -> false
+        }
+    } else Modifier
+}
+
+@Composable
 private fun SectionHeader(
     tv: Boolean,
     section: CatalogSection,
@@ -814,9 +855,6 @@ private fun SectionHeader(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Image(painterResource(R.drawable.toolbar_logo), "KYK TV",
-            Modifier.width(if (tv) 84.dp else 64.dp).height(24.dp),
-            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onBackground))
         // The toolbar fits large type and narrow screens by allowing its tabs to scroll.
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -882,6 +920,8 @@ private fun LibrarySettings(
     signOut: () -> Unit
 ) {
     val focus = remember { FocusRequester() }
+    var lastPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    val transfer = LocalTransfer.current
     var filterInput by rememberSaveable { mutableStateOf("") }
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = if (tv) 36.dp else 16.dp),
@@ -892,20 +932,21 @@ private fun LibrarySettings(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Action("Indietro", tv, close, Modifier.focusRequester(focus))
-            Text("Impostazioni", style = MaterialTheme.typography.titleMedium)
+            Text(displayChoice?.label ?: page.label, style = MaterialTheme.typography.titleMedium)
         }
+        CompositionLocalProvider(LocalSettingsAlignment provides true) {
+        key(page, displayChoice) {
             LazyColumn(
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                SettingsPage.entries.filter { it != SettingsPage.MENU }.forEach { target ->
-                    item(key = "settings/${target.name}") {
-                        CategoryAction(tv, target.label, page == target, Modifier.fillMaxWidth()) {
-                            navigate(if (page == target) SettingsPage.MENU else target)
+                when (page) {
+                    SettingsPage.MENU -> items(SettingsPage.entries.filter { it != SettingsPage.MENU }) { target ->
+                        CategoryAction(tv, target.label, lastPage == target, Modifier.fillMaxWidth()) {
+                            lastPage = target
+                            navigate(target)
                         }
                     }
-                    if (page == target) when (page) {
-                    SettingsPage.MENU -> Unit
                     SettingsPage.CATALOGS -> items(listOf(CatalogSection.MOVIES, CatalogSection.SERIES)) { item ->
                         ToggleSetting(tv, item.label, enabled[item] == true) { onToggleSection(item) }
                     }
@@ -913,7 +954,7 @@ private fun LibrarySettings(
                         item {
                             Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 CatalogSection.entries.forEach { item ->
-                                    CategoryAction(tv, item.label, section == item, Modifier, { select(item) })
+                                    CategoryAction(tv, item.label, section == item, Modifier.weight(1f), { select(item) })
                                 }
                             }
                         }
@@ -938,22 +979,21 @@ private fun LibrarySettings(
                         }
                     }
                     SettingsPage.DISPLAY -> {
-                        DisplayChoice.entries.forEach { choice ->
+                        if (displayChoice == null) DisplayChoice.entries.forEach { choice ->
                             item(key = "display/${choice.name}") {
-                                CategoryAction(tv, choice.label, displayChoice == choice, Modifier.fillMaxWidth().padding(start = 16.dp)) {
-                                    selectDisplay(if (displayChoice == choice) null else choice)
+                                CategoryAction(tv, choice.label, false, Modifier.fillMaxWidth()) {
+                                    selectDisplay(choice)
                                 }
                             }
-                            if (displayChoice == choice) when (choice) {
+                        } else when (displayChoice) {
                                 DisplayChoice.THEME -> displayOptions(AppTheme.entries, appearance.theme, tv, { it.label }) { appearance.theme = it }
                                 DisplayChoice.COLOR -> displayOptions(ThemeColor.entries, appearance.color, tv, { it.label }) { appearance.color = it }
                                 DisplayChoice.INTERFACE_SIZE -> displayOptions(InterfaceSize.entries, appearance.size, tv, { it.label }) { appearance.size = it }
                                 DisplayChoice.TEXT_SIZE -> displayOptions(InterfaceSize.entries, appearance.textSize, tv, { it.label }) { appearance.textSize = it }
                                 DisplayChoice.FONT -> displayOptions(InterfaceFont.entries, appearance.font, tv, { it.label }) { appearance.font = it }
                                 DisplayChoice.LOGOS -> item { ToggleSetting(tv, "Mostra loghi dei canali", showLogos, toggleLogos) }
-                            }
                         }
-                        item { ToggleSetting(tv, "Mostra numero canale", showNumbers, onToggleNumbers) }
+                        if (displayChoice == null) item { ToggleSetting(tv, "Mostra numero canale", showNumbers, onToggleNumbers) }
                     }
                     SettingsPage.POSITION -> items(CategoryLayout.entries) { option ->
                         CategoryAction(tv, option.label, option == layout, Modifier.fillMaxWidth(), { changeLayout(option) })
@@ -977,6 +1017,9 @@ private fun LibrarySettings(
                         refreshMessage?.let { message -> item { Text(message, style = MaterialTheme.typography.bodySmall) } }
                     }
                     SettingsPage.PROVIDER -> {
+                        item { Action("Gestisci dal telefono via QR", tv, { transfer(TransferPage.RECEIVE_PROVIDER) }, Modifier.fillMaxWidth()) }
+                        item { Action(if (tv) "Invia impostazioni a un dispositivo" else "Scansiona QR per collegare un dispositivo", tv,
+                            { transfer(TransferPage.SEND) }, Modifier.fillMaxWidth()) }
                         item { Text("Indirizzo del provider", style = MaterialTheme.typography.titleSmall) }
                         item { Text(account.server.toString(), style = MaterialTheme.typography.bodySmall) }
                         item { Text("Account · ${account.username}", style = MaterialTheme.typography.bodySmall) }
@@ -1024,7 +1067,7 @@ private fun LibrarySettings(
                         items(filters.sorted(), key = { it }) { pattern ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 androidx.compose.material3.Text(pattern, Modifier.weight(1f), maxLines = 2)
-                                Action("Rimuovi filtro", tv, { changeFilters(filters - pattern) })
+                                Action("Rimuovi filtro", tv, { changeFilters(filters - pattern) }, Modifier.weight(1f))
                             }
                         }
                     }
@@ -1032,14 +1075,15 @@ private fun LibrarySettings(
             }
         }
     }
-    LaunchedEffect(tv) { if (tv) focus.requestFocus() }
+    }
+    LaunchedEffect(tv, page, displayChoice) { if (tv) focus.requestFocus() }
 }
 
 private fun <T> LazyListScope.displayOptions(
     options: List<T>, current: T, tv: Boolean, label: (T) -> String, select: (T) -> Unit
 ) {
     items(options) { option ->
-        CategoryAction(tv, label(option), option == current, Modifier.fillMaxWidth().padding(start = 28.dp)) {
+        CategoryAction(tv, label(option), option == current, Modifier.fillMaxWidth()) {
             select(option)
         }
     }
@@ -1047,8 +1091,17 @@ private fun <T> LazyListScope.displayOptions(
 
 @Composable
 private fun ToggleSetting(tv: Boolean, label: String, checked: Boolean, toggle: () -> Unit) {
-    val state = if (checked) "Attivo" else "Disattivo"
-    Action("$state · $label", tv, toggle, Modifier.fillMaxWidth().heightIn(min = 48.dp), selected = checked)
+    CompactAction(tv, toggle, Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+        role = Role.Switch
+        toggleableState = ToggleableState(checked)
+    }, true, false, false) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (tv) androidx.tv.material3.Text(ui(label), Modifier.weight(1f))
+            else Text(label, Modifier.weight(1f))
+            Switch(checked, onCheckedChange = null)
+        }
+    }
 }
 
 @Composable

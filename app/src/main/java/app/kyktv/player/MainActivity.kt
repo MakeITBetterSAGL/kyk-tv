@@ -81,7 +81,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             val tv = television || usingRemote
             val session by model.session.collectAsStateWithLifecycle()
-            val appearance = remember { AppearancePreferences(this) }
+            val activeAccount = (session as? Session.Ready)?.account
+            val appearance = remember(activeAccount) { AppearancePreferences(this) }
+            var transferPage by remember { mutableStateOf<TransferPage?>(null) }
             val dark = when (appearance.theme) {
                 AppTheme.DARK, AppTheme.DIM -> true
                 AppTheme.LIGHT -> false
@@ -117,7 +119,8 @@ class MainActivity : ComponentActivity() {
                     density.density * appearance.size.scale,
                     density.fontScale * appearance.textSize.scale / appearance.size.scale
                 ),
-                LocalUiLanguage provides appearance.language
+                LocalUiLanguage provides appearance.language,
+                LocalTransfer provides { transferPage = it }
             ) {
                 MaterialTheme(colorScheme = colors, typography = typography) {
                     TvTheme(colorScheme = tvDarkColorScheme(
@@ -146,6 +149,9 @@ class MainActivity : ComponentActivity() {
                                     tv, Session.Login(current.message, current.busy), current.previous.account,
                                     model::cancelProviderEdit, model::saveProvider
                                 )
+                            }
+                            transferPage?.let { page ->
+                                PairingDialog(page, tv, activeAccount, { transferPage = null }, model::applyPairing)
                             }
                         }
                     }
@@ -178,6 +184,8 @@ private fun interfaceTypography(font: InterfaceFont): Typography {
     )
 }
 
+internal val LocalSettingsAlignment = staticCompositionLocalOf { false }
+
 @Composable
 internal fun Action(
     label: String,
@@ -190,8 +198,9 @@ internal fun Action(
 ) {
     CompactAction(tv, onClick, modifier, enabled, selected, category) {
         val style = MaterialTheme.typography.labelMedium.copy(fontSize = if (tv) 13.sp else 12.sp)
-        if (tv) TvText(ui(label), style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        else Text(label, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val alignment = if (LocalSettingsAlignment.current) Modifier.fillMaxWidth() else Modifier
+        if (tv) TvText(ui(label), alignment, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        else Text(label, alignment, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -266,6 +275,7 @@ private fun LoginScreen(
     tv: Boolean, session: Session.Login, existing: Account? = null, cancel: (() -> Unit)? = null,
     login: (String, String, String) -> Unit
 ) {
+    val transfer = LocalTransfer.current
     var server by remember { mutableStateOf(existing?.server?.toString().orEmpty()) }
     var username by remember { mutableStateOf(existing?.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
@@ -306,6 +316,11 @@ private fun LoginScreen(
             Action(if (session.busy) "Verifica in corso…" else if (existing != null) "Verifica e salva" else "Accedi", tv,
                 { login(server, username, password) }, enabled = !session.busy, selected = true)
             if (cancel != null) Action("Annulla", tv, cancel, enabled = !session.busy)
+            if (existing == null && !session.busy) {
+                Action("Ricevi impostazioni via QR", tv, { transfer(TransferPage.RECEIVE_SETTINGS) })
+                Action("Ricevi provider via QR", tv, { transfer(TransferPage.RECEIVE_PROVIDER) })
+                if (!tv) Action("Collega tramite QR", false, { transfer(TransferPage.SEND) })
+            }
         }
     }
     LaunchedEffect(tv) { if (tv) initialFocus.requestFocus() }

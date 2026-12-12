@@ -31,6 +31,47 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     val session = state.asStateFlow()
     private var restoreJob: Job? = null
 
+    internal fun applyPairing(mode: PairingMode, payload: org.json.JSONObject) {
+        val previous = state.value
+        if (mode == PairingMode.PROVIDER) {
+            if (previous is Session.Login) {
+                if (!payload.optBoolean("remove")) login(payload.optString("server"), payload.optString("username"), payload.optString("password"))
+                return
+            }
+            if (previous !is Session.Ready) return
+            if (payload.optBoolean("remove")) {
+                signOut()
+                return
+            }
+            editProvider()
+            saveProvider(payload.optString("server"), payload.optString("username"), payload.optString("password"))
+            return
+        }
+        if ((previous as? Session.Login)?.busy != false) return
+        val account = try {
+            Account.create(payload.optString("server"), payload.optString("username"), payload.optString("password"))
+        } catch (error: IllegalArgumentException) {
+            state.value = Session.Login(error.message)
+            return
+        }
+        state.value = Session.Login(busy = true)
+        viewModelScope.launch {
+            try {
+                val catalog = repository.load(account)
+                withContext(Dispatchers.IO) {
+                    importSettings(getApplication<Application>(), account, payload)
+                    store.save(account)
+                }
+                state.value = Session.Ready(account, catalog, credentialsSaved = true)
+                cacheAttempt { cache.save(account, catalog) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                state.value = Session.Login(providerMessage(error))
+            }
+        }
+    }
+
     init {
         restore()
     }

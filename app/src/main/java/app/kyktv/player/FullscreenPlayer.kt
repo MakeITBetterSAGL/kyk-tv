@@ -61,7 +61,7 @@ internal data class Playback(
 @Composable
 internal fun FullscreenPlayer(
     account: Account, playback: Playback, tv: Boolean, window: Window,
-    openGuide: (() -> Unit)? = null, close: () -> Unit
+    openGuide: (() -> Unit)? = null, zap: ((Int) -> Unit)? = null, close: () -> Unit
 ) {
     val context = LocalContext.current
     val language = LocalUiLanguage.current
@@ -205,6 +205,7 @@ internal fun FullscreenPlayer(
     val hasQuality = qualities.distinct().size > 1 || videoTracks.size > 1
     val canOpenQuality by rememberUpdatedState(hasQuality)
     val showGuide by rememberUpdatedState(openGuide)
+    val zapChannel by rememberUpdatedState(zap)
     fun openQuality() { if (hasQuality) qualityMenu = true }
     Box(Modifier.fillMaxSize().background(Color.Black).keepScreenOnWhilePlaying(player).onPreviewKeyEvent {
         val event = it.nativeKeyEvent
@@ -219,6 +220,15 @@ internal fun FullscreenPlayer(
                 configuration.setLocale(java.util.Locale.forLanguageTag(language.tag))
                 object : PlayerView(viewContext.createConfigurationContext(configuration)) {
                     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+                        val direction = when (event.keyCode) {
+                            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> -1
+                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+                            else -> 0
+                        }
+                        if (direction != 0 && zapChannel != null && !isControllerFullyVisible) {
+                            if (event.action == android.view.KeyEvent.ACTION_UP && !event.isCanceled) zapChannel?.invoke(direction)
+                            return true
+                        }
                         if (showGuide != null && event.keyCode == android.view.KeyEvent.KEYCODE_GUIDE) {
                             if (event.action == android.view.KeyEvent.ACTION_UP) showGuide?.invoke()
                             return true
@@ -232,6 +242,7 @@ internal fun FullscreenPlayer(
                 }.apply {
                     this.player = player
                     isFocusable = tv
+                    controllerAutoShow = !playback.live
                     controllerShowTimeoutMs = 4_000
                     setControllerVisibilityListener(PlayerView.ControllerVisibilityListener {
                         controllerVisible = it == View.VISIBLE

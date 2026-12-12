@@ -4,7 +4,7 @@ Player IPTV nativo per smartphone Android, Android TV e Google TV, con interfacc
 
 ## APK debug
 
-Dalla scheda [Actions](https://github.com/MakeITBetterSAGL/kyk-tv/actions/workflows/android.yml), apri l’esecuzione riuscita del branch `develop` e scarica l’artefatto **KYK-TV-0.8.0-debug**. Estrai e installa `app-debug.apk`, oppure collegati al dispositivo via ADB:
+Dalla scheda [Actions](https://github.com/MakeITBetterSAGL/kyk-tv/actions/workflows/android.yml), apri l’esecuzione riuscita del branch `develop` e scarica l’artefatto **KYK-TV-0.9.0-debug**. Estrai e installa `app-debug.apk`, oppure collegati al dispositivo via ADB:
 
 ```sh
 adb install -r app-debug.apk
@@ -17,6 +17,14 @@ Per compilare in locale servono JDK 17 e Android SDK 35. Su Windows usa `gradlew
 ```
 
 L’APK locale si trova in `app/build/outputs/apk/debug/app-debug.apk`.
+
+## Versione 0.9.0
+
+- Le impostazioni si aprono in schermate dedicate. Gli interruttori sono sulla destra e il focus del telecomando è evidenziato.
+- Una pressione prolungata nasconde una categoria. Puoi ripristinarla in **Gestione categorie**.
+- Durante la diretta, con i controlli del player chiusi, Sinistra e Destra passano al canale adiacente nell’elenco aperto.
+- In **Gestione provider → Gestisci dal telefono via QR**, mostra il codice sul dispositivo da configurare. Sul telefono apri KYK TV e usa lo scanner nella stessa sezione. Conferma la modifica sul ricevente.
+- Per copiare le impostazioni, apri **Ricevi impostazioni via QR** al primo avvio del nuovo dispositivo. Dal dispositivo precedente apri lo scanner in Gestione provider e invia i dati. Su un dispositivo senza fotocamera è disponibile l’inserimento manuale del codice. Il trasferimento include il provider attivo e le preferenze di KYK TV, usa la rete locale e richiede conferma sul ricevente. Il codice scade dopo due minuti.
 
 ## Versione 0.8.0
 
