@@ -13,6 +13,24 @@ import org.junit.Test
 
 class XtreamTest {
     @Test
+    fun loadsMovieDetailsFromTheVodEndpoint() = withProvider { server, repository ->
+        server.enqueue(MockResponse().setBody("""
+            {"info":{"plot":"Trama","rating":8,"reviews":[{"content":"Recensione"}],
+            "youtube_trailer":"abcdefghijk"},"movie_data":{"stream_id":44,"container_extension":"mkv"}}
+        """.trimIndent()))
+        val account = Account.create(server.url("/").toString(), "user", "password")
+        val movie = runBlocking { repository.movie(account, 44) }
+        assertEquals("Trama", movie.info?.plot)
+        assertEquals(listOf("Recensione"), movie.info?.reviewTexts())
+        assertEquals("https://www.youtube.com/watch?v=abcdefghijk", trailerUrl(movie.info?.trailer))
+        assertEquals(null, trailerUrl("http://example.org/trailer"))
+        assertEquals("mkv", movie.stream?.extension)
+        val request = requireNotNull(server.takeRequest().requestUrl)
+        assertEquals("get_vod_info", request.queryParameter("action"))
+        assertEquals("44", request.queryParameter("vod_id"))
+    }
+
+    @Test
     fun fetchesGuideAndDecodesProviderTextAndTimestamps() = withProvider { server, repository ->
         server.enqueue(MockResponse().setBody("""
             {"epg_listings":[{"title":"Tm90aXppYXJpbw==","description":"News bulletin",

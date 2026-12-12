@@ -54,7 +54,7 @@ data class Channel(
     @SerializedName("category_id") val categoryId: String?,
     @SerializedName("container_extension") val extension: String? = null,
     @SerializedName("num") val number: String? = null,
-    @SerializedName("stream_icon") val logo: String? = null,
+    @SerializedName(value = "stream_icon", alternate = ["cover", "cover_big", "movie_image"]) val logo: String? = null,
     @SerializedName("epg_channel_id") val epgChannelId: String? = null,
     @SerializedName(value = "resolution", alternate = ["video_resolution", "quality"]) val resolution: JsonElement? = null
 )
@@ -101,6 +101,11 @@ internal interface XtreamApi {
         @Query("series_id") id: Long, @Query("username") username: String, @Query("password") password: String
     ): SeriesResponse
 
+    @GET("player_api.php?action=get_vod_info")
+    suspend fun movie(
+        @Query("vod_id") id: Long, @Query("username") username: String, @Query("password") password: String
+    ): MovieResponse
+
     @GET("player_api.php?action=get_short_epg")
     suspend fun epg(
         @Query("stream_id") id: Long, @Query("limit") limit: Int,
@@ -114,6 +119,9 @@ class XtreamRepository(
     private val client: OkHttpClient = OkHttpClient.Builder().followRedirects(false).build()
 ) {
     private val gson = Gson()
+
+    internal suspend fun movie(account: Account, id: Long): MovieResponse =
+        api(account).movie(id, account.username, account.password)
 
     internal suspend fun guide(account: Account, id: Long, limit: Int): List<Program> =
         api(account).epg(id, limit, account.username, account.password).listings.orEmpty()

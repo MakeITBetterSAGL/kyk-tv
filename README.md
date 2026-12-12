@@ -4,7 +4,7 @@ Player IPTV nativo per smartphone Android, Android TV e Google TV, con interfacc
 
 ## APK debug
 
-Dalla scheda [Actions](https://github.com/MakeITBetterSAGL/kyk-tv/actions/workflows/android.yml), apri l’esecuzione riuscita del branch `develop` e scarica l’artefatto **KYK-TV-0.9.0-debug**. Estrai e installa `app-debug.apk`, oppure collegati al dispositivo via ADB:
+Dalla scheda [Actions](https://github.com/MakeITBetterSAGL/kyk-tv/actions/workflows/android.yml), apri l’esecuzione riuscita del branch `develop` e scarica l’artefatto **KYK-TV-0.10.0-debug**. Estrai e installa `app-debug.apk`, oppure collegati al dispositivo via ADB:
 
 ```sh
 adb install -r app-debug.apk
@@ -17,6 +17,12 @@ Per compilare in locale servono JDK 17 e Android SDK 35. Su Windows usa `gradlew
 ```
 
 L’APK locale si trova in `app/build/outputs/apk/debug/app-debug.apk`.
+
+## Versione 0.10.0
+
+- Apri i controlli del player per vedere il titolo EPG in onda, la risoluzione video effettiva e i KB/s ricevuti.
+- Film e Serie mostrano le locandine in tre colonne. I film aprono una scheda con i dati del provider prima della riproduzione.
+- **Informazioni** mostra la versione installata e apre GitHub Actions per verificare e scaricare una build.
 
 ## Versione 0.9.0
 

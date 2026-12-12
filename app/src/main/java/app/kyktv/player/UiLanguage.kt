@@ -48,6 +48,22 @@ internal fun Text(
 }
 
 private val translations = mapOf(
+    "Informazioni" to listOf("About", "À propos", "Info", "Meer oor"),
+    "Riproduci" to listOf("Play", "Lire", "Abspielen", "Speel"),
+    "Guarda trailer" to listOf("Watch trailer", "Voir la bande-annonce", "Trailer ansehen", "Kyk lokprent"),
+    "Descrizione" to listOf("Description", "Description", "Beschreibung", "Beskrywing"),
+    "Trama" to listOf("Plot", "Synopsis", "Handlung", "Intrige"),
+    "Recensioni" to listOf("Reviews", "Avis", "Rezensionen", "Resensies"),
+    "Valutazione" to listOf("Rating", "Note", "Bewertung", "Gradering"),
+    "Trailer non disponibile." to listOf("Trailer unavailable.", "Bande-annonce indisponible.", "Trailer nicht verfügbar.", "Lokprent nie beskikbaar nie."),
+    "Impossibile caricare la scheda del film." to listOf("Unable to load movie details.", "Impossible de charger la fiche du film.", "Filmdetails konnten nicht geladen werden.", "Kon nie rolprentbesonderhede laai nie."),
+    "Nessuna recensione fornita dal provider." to listOf("The provider supplied no reviews.", "Aucun avis fourni par le fournisseur.", "Der Anbieter hat keine Rezensionen geliefert.", "Die verskaffer het geen resensies verskaf nie."),
+    "Trama e descrizione non disponibili." to listOf("Plot and description unavailable.", "Synopsis et description indisponibles.", "Handlung und Beschreibung nicht verfügbar.", "Intrige en beskrywing nie beskikbaar nie."),
+    "Nessuna app disponibile per aprire il link." to listOf("No app can open this link.", "Aucune application ne peut ouvrir ce lien.", "Keine App kann diesen Link öffnen.", "Geen toepassing kan dié skakel oopmaak nie."),
+    "Versione" to listOf("Version", "Version", "Version", "Weergawe"),
+    "Player per Android e Android TV" to listOf("Player for Android and Android TV", "Lecteur pour Android et Android TV", "Player für Android und Android TV", "Speler vir Android en Android TV"),
+    "Verifica e scarica aggiornamenti" to listOf("Check and download updates", "Vérifier et télécharger les mises à jour", "Updates prüfen und herunterladen", "Soek en laai opdaterings af"),
+    "Gli aggiornamenti sono disponibili su GitHub Actions con un account autorizzato." to listOf("Updates are available on GitHub Actions with an authorized account.", "Les mises à jour sont disponibles sur GitHub Actions avec un compte autorisé.", "Updates sind über GitHub Actions mit einem berechtigten Konto verfügbar.", "Opdaterings is beskikbaar op GitHub Actions met ’n gemagtigde rekening."),
     "Dimensione interfaccia" to listOf("Interface size", "Taille de l’interface", "Größe der Oberfläche", "Koppelvlakgrootte"),
     "Dimensione caratteri" to listOf("Text size", "Taille du texte", "Schriftgröße", "Teksgrootte"),
     "Attivazione loghi canali" to listOf("Channel logos", "Logos des chaînes", "Senderlogos", "Kanaallogo’s"),

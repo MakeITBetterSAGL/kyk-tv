@@ -62,7 +62,7 @@ private enum class SettingsPage(val label: String) {
     MENU("Impostazioni"), CATALOGS("Attivazione cataloghi"), CATEGORIES("Gestione categorie"),
     POSITION("Posizione categorie"), DISPLAY("Visualizzazione"), LANGUAGE("Lingua"),
     REFRESH("Aggiornamento cataloghi"), PROVIDER("Gestione provider"), PLAYBACK("Riproduzione"),
-    EPG("Guida TV (EPG)"), FILTERS("Filtri per nascondere i canali")
+    EPG("Guida TV (EPG)"), FILTERS("Filtri per nascondere i canali"), ABOUT("Informazioni")
 }
 
 private enum class DisplayChoice(val label: String) {
@@ -134,6 +134,7 @@ internal fun LibraryScreen(
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var seriesId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var movieId by rememberSaveable { mutableStateOf<Long?>(null) }
     var playback by rememberSaveable(stateSaver = listSaver<Playback?, Any>(
         save = { it?.let { item -> listOf(item.title, item.directory, item.id, item.extension.orEmpty(),
             item.preference.name, item.variants.joinToString(",") { "${it.id}:${it.quality.name}" }, item.preferListedStream) }.orEmpty() },
@@ -268,13 +269,14 @@ internal fun LibraryScreen(
         }
     }
 
-    BackHandler(playback != null || settings != null || seriesId != null || searching || category != null) {
+    BackHandler(playback != null || settings != null || seriesId != null || movieId != null || searching || category != null) {
         when {
             playback != null -> playback = null
             settings == SettingsPage.DISPLAY && displayChoice != null -> displayChoice = null
             settings == SettingsPage.MENU -> settings = null
             settings != null -> settings = SettingsPage.MENU
             seriesId != null -> seriesId = null
+            movieId != null -> movieId = null
             searching -> {
                 searching = false
                 query = ""
@@ -286,7 +288,12 @@ internal fun LibraryScreen(
         }
     }
     playback?.let {
-        key(it.id) { FullscreenPlayer(account, it, tv, window, openGuide = if (it.live && epgEnabled) ({
+        key(it.id) { FullscreenPlayer(account, it, tv, window, loadProgram = if (it.live && epgEnabled) ({
+            repository.guide(account, it.id, 4).firstOrNull { program ->
+                val now = java.time.Instant.now().epochSecond
+                (program.startSeconds ?: Long.MAX_VALUE) <= now && (program.endSeconds ?: Long.MIN_VALUE) > now
+            }?.title
+        }) else null, openGuide = if (it.live && epgEnabled) ({
             guideChannel = it.id
             guideOpen = true
         }) else null, zap = if (it.live) ({ step ->
@@ -406,6 +413,13 @@ internal fun LibraryScreen(
         return
     }
 
+    val movie = movieId?.let { id -> catalogs[CatalogSection.MOVIES]?.getOrNull()?.channels?.firstOrNull { it.id == id } }
+    if (movie != null) {
+        MovieDetails(tv, account, movie, repository, logoLoader, close = { movieId = null }) { extension ->
+            playback = Playback(movie.name.orEmpty(), "movie", requireNotNull(movie.id), extension)
+        }
+        return
+    }
     if (series != null) {
         savedLayout.SaveableStateProvider("series/${series.id}") {
             SeriesScreen(
@@ -490,8 +504,7 @@ internal fun LibraryScreen(
                         playback = Playback(title, "live", id, variants = variants, preference = quality,
                             preferListedStream = !groupChannels)
                     }
-                    CatalogSection.MOVIES ->
-                        playback = Playback(item.name.orEmpty(), "movie", id, item.extension)
+                    CatalogSection.MOVIES -> movieId = id
                     CatalogSection.SERIES -> {
                         returnEpisode = null
                         seriesId = id
@@ -584,7 +597,18 @@ private fun CatalogScreen(
             LiveTile(item, tv, showNumbers, showLogos, favorite, logoLoader, providerUrl, focus.then(extra),
                 { open(item, content) }, { toggleFavorite(item) })
         } else {
-            Action(item.name.orEmpty(), tv, { open(item, content) }, Modifier.fillMaxWidth().heightIn(min = 48.dp).then(focus).then(extra))
+            CompactAction(tv, { open(item, content) }, Modifier.fillMaxWidth().then(focus).then(extra), true, false, false) {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.fillMaxWidth().heightIn(max = if (tv) 200.dp else 145.dp).aspectRatio(2f / 3f)) {
+                        posterUrl(providerUrl, item.logo)?.let { poster ->
+                            AsyncImage(poster.toString(), null, imageLoader = logoLoader,
+                                modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+                        }
+                    }
+                    if (tv) androidx.tv.material3.Text(item.name.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    else Text(item.name.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
         if (shouldRestore) LaunchedEffect(item.id) {
             withFrameNanos {}
@@ -635,7 +659,7 @@ private fun CatalogScreen(
                     val shortcut = if (live) Category(FAVORITES, "Preferiti") else Category(ALL_CATEGORIES, "Tutte")
                     val headers = listOf(shortcut) + categories
                     LazyVerticalGrid(
-                        if (live) GridCells.Fixed(3) else GridCells.Adaptive(if (tv) 170.dp else 135.dp),
+                        GridCells.Fixed(3),
                         Modifier.weight(1f), state = accordionState, contentPadding = PaddingValues(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -704,7 +728,7 @@ private fun CatalogScreen(
                 } else {
                     key(category) {
                         LazyVerticalGrid(
-                            if (live) GridCells.Fixed(3) else GridCells.Adaptive(if (tv) 170.dp else 135.dp),
+                            GridCells.Fixed(3),
                             Modifier.weight(1f),
                             contentPadding = PaddingValues(8.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1045,6 +1069,7 @@ private fun LibrarySettings(
                             item { Action("Apri guida TV", tv, openGuide, Modifier.fillMaxWidth()) }
                         }
                     }
+                    SettingsPage.ABOUT -> item { AppInformation(tv) }
                     SettingsPage.FILTERS -> {
                         item {
                             Text("Un testo semplice cerca ovunque nel nome. % e * sostituiscono qualsiasi sequenza.",

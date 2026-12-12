@@ -44,6 +44,13 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.BandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.ui.PlayerView
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
+import androidx.media3.common.VideoSize
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
 import java.io.IOException
 
@@ -61,12 +68,17 @@ internal data class Playback(
 @Composable
 internal fun FullscreenPlayer(
     account: Account, playback: Playback, tv: Boolean, window: Window,
-    openGuide: (() -> Unit)? = null, zap: ((Int) -> Unit)? = null, close: () -> Unit
+    loadProgram: (suspend () -> String?)? = null, openGuide: (() -> Unit)? = null,
+    zap: ((Int) -> Unit)? = null, close: () -> Unit
 ) {
     val context = LocalContext.current
     val language = LocalUiLanguage.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val bandwidth = remember(context) { DefaultBandwidthMeter.getSingletonInstance(context) }
+    val receivedBytes = remember { AtomicLong() }
+    var speed by remember { mutableLongStateOf(0L) }
+    var videoSize by remember { mutableStateOf(VideoSize.UNKNOWN) }
+    var programTitle by remember { mutableStateOf<String?>(null) }
     val qualities = remember(playback) { playback.variants.map { it.quality } }
     var automatic by remember(playback) { mutableStateOf(playback.preference == ChannelQuality.AUTO && !playback.preferListedStream) }
     var qualityChanged by remember(playback) { mutableStateOf(false) }
@@ -92,9 +104,22 @@ internal fun FullscreenPlayer(
                 chain.proceed(request)
             }
             .build()
+        val source = OkHttpDataSource.Factory(client)
+        val measuredSource = DataSource.Factory {
+            source.createDataSource().apply {
+                addTransferListener(object : TransferListener {
+                    override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+                    override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+                    override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+                    override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+                        if (isNetwork) receivedBytes.addAndGet(bytesTransferred.toLong())
+                    }
+                })
+            }
+        }
         ExoPlayer.Builder(context)
             .setBandwidthMeter(bandwidth)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(client)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(measuredSource))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
@@ -103,6 +128,31 @@ internal fun FullscreenPlayer(
     var transportStream by remember { mutableStateOf(false) }
     var resumePlayback by remember { mutableStateOf(true) }
     var controllerVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(controllerVisible) {
+        if (!controllerVisible) return@LaunchedEffect
+        var previous = receivedBytes.get()
+        var time = SystemClock.elapsedRealtime()
+        speed = 0
+        while (true) {
+            delay(1000)
+            val current = receivedBytes.get()
+            val now = SystemClock.elapsedRealtime()
+            speed = (current - previous) / (now - time).coerceAtLeast(1)
+            previous = current
+            time = now
+        }
+    }
+    LaunchedEffect(controllerVisible, playback.id) {
+        if (controllerVisible && loadProgram != null) {
+            try {
+                programTitle = loadProgram()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                programTitle = null
+            }
+        }
+    }
     var view by remember { mutableStateOf<PlayerView?>(null) }
     val retryFocus = remember { FocusRequester() }
 
@@ -154,6 +204,7 @@ internal fun FullscreenPlayer(
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            override fun onVideoSizeChanged(size: VideoSize) { videoSize = size }
             override fun onTracksChanged(value: Tracks) { tracks = value }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -269,6 +320,15 @@ internal fun FullscreenPlayer(
                     color = Color.White, style = MaterialTheme.typography.titleMedium)
                 if (hasQuality) Action("Risoluzione", tv, { openQuality() })
                 if (openGuide != null) Action("Guida TV", tv, openGuide)
+                val pixels = if (videoSize.width > 0 && videoSize.height > 0)
+                    "${videoSize.width} × ${videoSize.height} px" else "— px"
+                Text("$pixels · $speed KB/s", Modifier.background(Color.Black.copy(alpha = 0.75f)).padding(8.dp),
+                    color = Color.White)
+            }
+            programTitle?.let { title ->
+                Text(title, Modifier.align(Alignment.BottomStart).safeDrawingPadding()
+                    .padding(start = 20.dp, bottom = 100.dp)
+                    .background(Color.Black.copy(alpha = 0.75f)).padding(8.dp), color = Color.White)
             }
         }
         if (failure) {
