@@ -69,7 +69,7 @@ internal data class Playback(
 internal fun FullscreenPlayer(
     account: Account, playback: Playback, tv: Boolean, window: Window,
     loadProgram: (suspend () -> String?)? = null, openGuide: (() -> Unit)? = null,
-    zap: ((Int) -> Unit)? = null, close: () -> Unit
+    zap: ((Int) -> Unit)? = null, showSubtitles: Boolean = true, close: () -> Unit
 ) {
     val context = LocalContext.current
     val language = LocalUiLanguage.current
@@ -83,6 +83,7 @@ internal fun FullscreenPlayer(
     var automatic by remember(playback) { mutableStateOf(playback.preference == ChannelQuality.AUTO && !playback.preferListedStream) }
     var qualityChanged by remember(playback) { mutableStateOf(false) }
     var qualityMenu by remember { mutableStateOf(false) }
+    var subtitleMenu by remember { mutableStateOf(false) }
     var tracks by remember { mutableStateOf(Tracks.EMPTY) }
     var variantIndex by remember(playback) {
         mutableIntStateOf(when {
@@ -243,6 +244,10 @@ internal fun FullscreenPlayer(
             controller.systemBarsBehavior = previousBehavior
         }
     }
+    LaunchedEffect(player, showSubtitles) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !showSubtitles).build()
+    }
     LaunchedEffect(account, playback, transportStream, variantIndex) { prepare() }
     LaunchedEffect(tv, failure, view) {
         if (tv && failure) retryFocus.requestFocus()
@@ -318,6 +323,7 @@ internal fun FullscreenPlayer(
                 Text(listOfNotNull(playback.title, qualityLabel).joinToString(" · "),
                     Modifier.weight(1f).background(Color.Black.copy(alpha = 0.75f)).padding(8.dp),
                     color = Color.White, style = MaterialTheme.typography.titleMedium)
+                if (tracks.containsType(C.TRACK_TYPE_TEXT)) Action("Sottotitoli", tv, { subtitleMenu = true })
                 if (hasQuality) Action("Risoluzione", tv, { openQuality() })
                 if (openGuide != null) Action("Guida TV", tv, openGuide)
                 val pixels = if (videoSize.width > 0 && videoSize.height > 0)
@@ -337,7 +343,7 @@ internal fun FullscreenPlayer(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Impossibile riprodurre questo contenuto.")
+                Text(if (playback.live) "Impossibile riprodurre questo canale." else "Impossibile riprodurre questo contenuto.")
                 Action("Riprova", tv, { prepare() }, Modifier.focusRequester(retryFocus), selected = true)
                 if (playback.live) {
                     Action(if (transportStream) "Usa HLS" else "Usa MPEG-TS", tv, {
@@ -347,6 +353,41 @@ internal fun FullscreenPlayer(
                 Action("Indietro", tv, close)
             }
         }
+    }
+    if (subtitleMenu) {
+        val focus = remember { FocusRequester() }
+        fun select(override: TrackSelectionOverride?, disabled: Boolean) {
+            val parameters = player.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, disabled)
+            override?.let { parameters.setOverrideForType(it) }
+            player.trackSelectionParameters = parameters.build()
+            subtitleMenu = false
+        }
+        AlertDialog(
+            onDismissRequest = { subtitleMenu = false },
+            title = { Text("Sottotitoli") },
+            text = {
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    Action("Disattiva", tv, { select(null, true) }, Modifier.fillMaxWidth().focusRequester(focus),
+                        selected = C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes)
+                    Action("Automatica", tv, { select(null, false) }, Modifier.fillMaxWidth())
+                    tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.forEach { group ->
+                        for (index in 0 until group.length) {
+                            if (!group.isTrackSupported(index)) continue
+                            val format = group.getTrackFormat(index)
+                            val label = format.label ?: format.language?.let {
+                                java.util.Locale.forLanguageTag(it).getDisplayLanguage(java.util.Locale.forLanguageTag(language.tag))
+                            } ?: "Sottotitoli ${index + 1}"
+                            Action(label, tv, { select(TrackSelectionOverride(group.mediaTrackGroup, index), false) },
+                                Modifier.fillMaxWidth(), selected = group.isTrackSelected(index))
+                        }
+                    }
+                }
+                LaunchedEffect(tv) { if (tv) focus.requestFocus() }
+            },
+            confirmButton = { Action("Chiudi", tv, { subtitleMenu = false }) }
+        )
     }
     if (qualityMenu) {
         val focus = remember { FocusRequester() }

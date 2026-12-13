@@ -3,6 +3,8 @@ package app.kyktv.player
 import android.content.Context
 import android.util.Base64
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import java.security.MessageDigest
 
 internal enum class AppTheme(val label: String) {
@@ -60,6 +62,14 @@ internal class AppearancePreferences(context: Context) {
     private val currentFont = mutableStateOf(
         InterfaceFont.entries.firstOrNull { it.name == preferences.getString("font", null) } ?: InterfaceFont.SYSTEM
     )
+
+    var launchOnBoot by mutableStateOf(preferences.getBoolean("launch_on_boot", false))
+        private set
+
+    fun setBootLaunch(enabled: Boolean) {
+        preferences.edit().putBoolean("launch_on_boot", enabled).apply()
+        launchOnBoot = enabled
+    }
 
     var font: InterfaceFont
         get() = currentFont.value
@@ -126,6 +136,10 @@ internal class LibraryPreferences(context: Context, account: Account) {
     fun setEnabled(section: CatalogSection, enabled: Boolean) {
         preferences.edit().putBoolean("$accountKey/${section.name}/enabled", enabled).apply()
     }
+
+    var showSubtitles: Boolean
+        get() = preferences.getBoolean("$accountKey/subtitles", true)
+        set(value) { preferences.edit().putBoolean("$accountKey/subtitles", value).apply() }
 
     var showChannelNumbers: Boolean
         get() = preferences.getBoolean("$accountKey/channel_numbers", false)

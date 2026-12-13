@@ -19,7 +19,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-internal enum class PairingMode { PROVIDER, SETTINGS }
+internal enum class PairingMode { PROVIDER, SETTINGS, SETTINGS_OFFER }
 
 internal class PairingAddress(val mode: PairingMode, val host: String, val port: Int, private val key: ByteArray) {
     fun encode(): String = "KYK1:${mode.name}:$host:$port:${codec.encodeToString(key)}"
@@ -64,7 +64,7 @@ internal class PairingAddress(val mode: PairingMode, val host: String, val port:
 
 internal class PairingReceiver(
     mode: PairingMode, private val receive: (JSONObject) -> Unit,
-    private val host: String = localAddress()
+    private val host: String = localAddress(), private val offer: JSONObject? = null
 ) : NanoHTTPD(host, 0) {
     private val used = AtomicBoolean()
     private val expires = android.os.SystemClock.elapsedRealtime() + 120_000
@@ -82,9 +82,17 @@ internal class PairingReceiver(
             val bytes = ByteArray(length)
             java.io.DataInputStream(session.inputStream).readFully(bytes)
             val data = pairing.decrypt(bytes)
-            require(used.compareAndSet(false, true))
-            receive(data)
-            newFixedLengthResponse(Response.Status.OK, MIME_PLAINTEXT, "")
+            if (offer == null) {
+                require(used.compareAndSet(false, true))
+                receive(data)
+                newFixedLengthResponse(Response.Status.OK, MIME_PLAINTEXT, "")
+            } else {
+                require(data.optBoolean("receive"))
+                val encrypted = pairing.encrypt(offer.toString())
+                require(encrypted.size <= 262_144 && used.compareAndSet(false, true))
+                receive(JSONObject())
+                newFixedLengthResponse(Response.Status.OK, "application/octet-stream", encrypted.inputStream(), encrypted.size.toLong())
+            }
         } catch (_: Exception) {
             newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "")
         }
@@ -103,6 +111,20 @@ internal suspend fun sendPairing(address: PairingAddress, payload: JSONObject) =
         .post(bytes.toRequestBody("application/octet-stream".toMediaType())).build()
     OkHttpClient.Builder().followRedirects(false).callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
         .build().newCall(request).execute().use { check(it.isSuccessful) }
+}
+
+internal suspend fun receiveSettings(address: PairingAddress): JSONObject = withContext(Dispatchers.IO) {
+    require(address.mode == PairingMode.SETTINGS_OFFER)
+    val challenge = address.encrypt(JSONObject().put("receive", true).toString())
+    val request = Request.Builder().url("http://${address.host}:${address.port}/pair")
+        .post(challenge.toRequestBody("application/octet-stream".toMediaType())).build()
+    OkHttpClient.Builder().followRedirects(false).callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+        .build().newCall(request).execute().use { response ->
+            check(response.isSuccessful)
+            val body = requireNotNull(response.body)
+            require(body.contentLength() in 28..262_144)
+            address.decrypt(body.bytes())
+        }
 }
 
 internal fun providerPayload(server: String, username: String, password: String): JSONObject {
@@ -127,22 +149,23 @@ private fun preferencesJson(context: Context, name: String, prefix: String): JSO
 internal fun importSettings(context: Context, account: Account, payload: JSONObject) {
     val prefix = LibraryPreferences(context, account).accountKey + "/"
     val appearance = setOf("theme", "color", "size", "text_size", "language", "font")
-    val libraryStrings = setOf("layout", "refresh", "quality")
-    val librarySets = CatalogSection.entries.map { it.name }.toSet() + "channel_filters"
+    val libraryStrings = setOf("layout", "refresh", "quality", "category_pin")
+    val librarySets = CatalogSection.entries.map { it.name }.toSet() + "channel_filters" + CatalogSection.entries.map { "locked/${it.name}" }
     val libraryFlags = CatalogSection.entries.map { "${it.name}/enabled" }.toSet() +
-        setOf("channel_numbers", "channel_logos", "epg_enabled", "group_channels")
+        setOf("channel_numbers", "channel_logos", "epg_enabled", "group_channels", "subtitles")
     for ((name, base) in listOf("appearance" to "", "library" to prefix)) {
         val values = payload.optJSONObject(name) ?: continue
         val editor = context.getSharedPreferences(name, Context.MODE_PRIVATE).edit()
-        val keys = if (name == "appearance") appearance else libraryStrings + librarySets + libraryFlags + "epg_limit"
+        val keys = if (name == "appearance") appearance + "launch_on_boot" else libraryStrings + librarySets + libraryFlags + "epg_limit"
         keys.forEach { editor.remove(base + it) }
         for (key in values.keys()) {
             val target = base + key
             val option = values.get(key)
             when {
                 name == "appearance" && key in appearance && option is String -> editor.putString(target, option)
+                name == "appearance" && key == "launch_on_boot" && option is Boolean -> editor.putBoolean(target, option)
                 name != "library" -> Unit
-                key in libraryStrings && option is String -> editor.putString(target, option)
+                key in libraryStrings && option is String && (key != "category_pin" || CategoryPin.valid(option)) -> editor.putString(target, option)
                 key in libraryFlags && option is Boolean -> editor.putBoolean(target, option)
                 key == "epg_limit" && option is Int && option in listOf(4, 8, 16) -> editor.putInt(target, option)
                 key in librarySets && option is JSONArray ->

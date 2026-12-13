@@ -9,7 +9,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 
 internal enum class UiLanguage(val label: String, val tag: String) {
-    IT("Italiano", "it"), EN("English", "en"), FR("Français", "fr"), DE("Deutsch", "de"), AF("Afrikaans", "af")
+    IT("Italiano", "it"), EN("English", "en"), FR("Français", "fr"), DE("Deutsch", "de"), AF("Afrikaans", "af"),
+    ES("Español", "es"), PT("Português", "pt"), AR("العربية", "ar"), EL("Ελληνικά", "el"),
+    JA("日本語", "ja"), KO("한국어", "ko"), ZH("中文", "zh"), DA("Dansk", "da"),
+    NB("Norsk bokmål", "nb"), FI("Suomi", "fi"), SV("Svenska", "sv");
+
+    companion object {
+        val displayOrder = listOf(EN, AF, AR, ZH, DA, FI, FR, DE, EL, IT, JA, KO, NB, PT, ES, SV)
+    }
 }
 
 internal val LocalUiLanguage = staticCompositionLocalOf { UiLanguage.IT }
@@ -17,10 +24,12 @@ internal val LocalUiLanguage = staticCompositionLocalOf { UiLanguage.IT }
 @Composable
 internal fun ui(text: String): String = translate(text, LocalUiLanguage.current)
 
-private fun translate(text: String, language: UiLanguage): String {
+internal fun translate(text: String, language: UiLanguage): String {
     if (language == UiLanguage.IT) return text
     val index = language.ordinal - 1
-    translations[text]?.get(index)?.let { return it }
+    localizedLabels[text]?.getOrNull(index - 4)?.let { return it }
+    translations[text]?.let { choices -> return choices.getOrNull(index) ?: choices.first() }
+    newEnglishLabels[text]?.let { return it }
     if (text.startsWith("✓ ")) return "✓ ${translate(text.drop(2), language)}"
     for (prefix in listOf("Attivo · ", "Disattivo · ", "Stagione ", "Episodio ", "Cerca in ")) {
         if (text.startsWith(prefix)) {

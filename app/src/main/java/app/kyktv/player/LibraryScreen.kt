@@ -22,7 +22,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -60,13 +59,13 @@ import kotlin.time.Duration.Companion.hours
 
 private enum class SettingsPage(val label: String) {
     MENU("Impostazioni"), CATALOGS("Attivazione cataloghi"), CATEGORIES("Gestione categorie"),
-    POSITION("Posizione categorie"), DISPLAY("Visualizzazione"), LANGUAGE("Lingua"),
+    STARTUP("Avvio"), DOWNLOADS("Download"), PARENTAL("Blocco categorie"), DISPLAY("Visualizzazione"), LANGUAGE("Lingua"),
     REFRESH("Aggiornamento cataloghi"), PROVIDER("Gestione provider"), PLAYBACK("Riproduzione"),
     EPG("Guida TV (EPG)"), FILTERS("Filtri per nascondere i canali"), ABOUT("Informazioni")
 }
 
 private enum class DisplayChoice(val label: String) {
-    THEME("Tema"), COLOR("Colore del tema"), INTERFACE_SIZE("Dimensione interfaccia"),
+    POSITION("Posizione categorie"), THEME("Tema"), COLOR("Colore del tema"), INTERFACE_SIZE("Dimensione interfaccia"),
     TEXT_SIZE("Dimensione caratteri"), LOGOS("Attivazione loghi canali"), FONT("Carattere dell’interfaccia")
 }
 private const val FAVORITES = "\u0000favorites"
@@ -77,7 +76,7 @@ private fun Catalog.channelCategory(channel: Channel): String =
     channel.categoryId?.takeIf { it in categoryIds } ?: UNCATEGORIZED
 
 private fun Catalog.liveCategories(): List<Category> {
-    return if (channels.any { it.categoryId !in categoryIds }) categories + Category(UNCATEGORIZED, "Senza categoria")
+    return if (UNCATEGORIZED !in categoryIds && channels.any { it.categoryId !in categoryIds }) categories + Category(UNCATEGORIZED, "Senza categoria")
     else categories
 }
 
@@ -89,6 +88,29 @@ internal fun LibraryScreen(
     val account = session.account
     val context = LocalContext.current
     val repository = remember { XtreamRepository() }
+    var pendingDownloads by remember(account) { mutableStateOf<List<Playback>?>(null) }
+    val downloadStatus by MediaDownloads.status.collectAsStateWithLifecycle()
+    fun queue(items: List<Playback>) { if (items.isNotEmpty()) pendingDownloads = items }
+    pendingDownloads?.let { items ->
+        AlertDialog(
+            onDismissRequest = { pendingDownloads = null },
+            title = { Text("Download") },
+            text = {
+                Column {
+                    Text(items.first().title)
+                    if (items.size > 1) Text("${items.size} file")
+                    if (downloadStatus.running) Text("Download in corso…")
+                }
+            },
+            confirmButton = {
+                Action("Scarica", tv, {
+                    MediaDownloads.start(context.applicationContext, account, items)
+                    pendingDownloads = null
+                }, enabled = !downloadStatus.running)
+            },
+            dismissButton = { Action("Annulla", tv, { pendingDownloads = null }) }
+        )
+    }
     val liveCache = remember(context) { LiveCatalogCache(context.applicationContext) }
     val prefs = remember(account) { LibraryPreferences(context, account) }
     val favoriteDao = remember(context) { FavoritesDatabase.get(context).favorites() }
@@ -105,6 +127,11 @@ internal fun LibraryScreen(
     val savedLayout = rememberSaveableStateHolder()
     val hidden = remember(prefs) { mutableStateMapOf(*CatalogSection.entries.map { it to prefs.hidden(it) }.toTypedArray()) }
     val enabled = remember(prefs) { mutableStateMapOf(*CatalogSection.entries.map { it to prefs.enabled(it) }.toTypedArray()) }
+    val protection = remember(prefs) { CategoryPin(context, prefs.accountKey) }
+    val locked = remember(prefs) { mutableStateMapOf(*CatalogSection.entries.map { it to protection.locked(it) }.toTypedArray()) }
+    val unlocked = remember(prefs) { mutableStateMapOf<CatalogSection, Set<String>>() }
+    var pinRequest by remember(prefs) { mutableStateOf<PinRequest?>(null) }
+    var showSubtitles by remember(prefs) { mutableStateOf(prefs.showSubtitles) }
     var showNumbers by remember(prefs) { mutableStateOf(prefs.showChannelNumbers) }
     var showLogos by remember(prefs) { mutableStateOf(prefs.showChannelLogos) }
     var channelFilters by remember(prefs) { mutableStateOf(prefs.channelFilters) }
@@ -127,45 +154,50 @@ internal fun LibraryScreen(
     LaunchedEffect(session.catalog) { catalogs[CatalogSection.LIVE] = Result.success(session.catalog) }
     val seriesDetails = remember(account) { mutableStateMapOf<Long, Result<SeriesDetails>>() }
     var section by rememberSaveable { mutableStateOf(CatalogSection.LIVE) }
-    var settings by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    var settings by remember(prefs) { mutableStateOf<SettingsPage?>(null) }
     var displayChoice by rememberSaveable { mutableStateOf<DisplayChoice?>(null) }
     var settingsSection by rememberSaveable { mutableStateOf(CatalogSection.LIVE) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    var seriesId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var seriesId by remember(prefs) { mutableStateOf<Long?>(null) }
     var showEpisodes by rememberSaveable { mutableStateOf(false) }
-    var movieId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var playback by rememberSaveable(stateSaver = listSaver<Playback?, Any>(
-        save = { it?.let { item -> listOf(item.title, item.directory, item.id, item.extension.orEmpty(),
-            item.preference.name, item.variants.joinToString(",") { "${it.id}:${it.quality.name}" }, item.preferListedStream) }.orEmpty() },
-        restore = { saved ->
-            val variants = (saved.getOrNull(5) as? String).orEmpty().split(',').mapNotNull { value ->
-                val id = value.substringBefore(':').toLongOrNull() ?: return@mapNotNull null
-                val variant = ChannelQuality.entries.firstOrNull { it.name == value.substringAfter(':') } ?: return@mapNotNull null
-                StreamVariant(id, variant)
-            }
-            Playback(saved[0] as String, saved[1] as String, saved[2] as Long,
-                (saved[3] as String).ifEmpty { null }, variants,
-                ChannelQuality.entries.firstOrNull { it.name == saved.getOrNull(4) } ?: ChannelQuality.AUTO,
-                saved.getOrNull(6) as? Boolean ?: false)
-        }
-    )) { mutableStateOf<Playback?>(null) }
+    var movieId by remember(prefs) { mutableStateOf<Long?>(null) }
+    var playback by remember(prefs) { mutableStateOf<Playback?>(null) }
     var returnItem by rememberSaveable { mutableStateOf<Long?>(null) }
     var activeChannels by remember(account) { mutableStateOf(emptyList<Channel>()) }
     var returnEpisode by rememberSaveable { mutableStateOf<Long?>(null) }
     var confirmSignOut by remember { mutableStateOf(false) }
     val activeSection = if (enabled[section] == true) section else CatalogSection.LIVE
-    val requestedSection = if (settings == SettingsPage.CATEGORIES) settingsSection else activeSection
+    val requestedSection = if (settings in listOf(SettingsPage.CATEGORIES, SettingsPage.PARENTAL)) settingsSection else activeSection
     val catalogResult = catalogs[requestedSection]
     val series = catalogs[CatalogSection.SERIES]?.getOrNull()?.channels?.firstOrNull { it.id == seriesId }
     val seasonResult = seriesId?.let { seriesDetails[it] }
+    val deniedLive = locked[CatalogSection.LIVE].orEmpty() - unlocked[CatalogSection.LIVE].orEmpty()
+    val denied = locked[activeSection].orEmpty() - unlocked[activeSection].orEmpty()
+    val availableCatalog = remember(catalogResult, denied, activeSection) {
+        catalogResult?.map { catalog ->
+            catalog.copy(categories = if (activeSection == CatalogSection.LIVE) catalog.liveCategories() else catalog.categories,
+                channels = catalog.channels.filter {
+                (if (activeSection == CatalogSection.LIVE) catalog.channelCategory(it) else it.categoryId) !in denied
+            })
+        }
+    }
+    pinRequest?.let { request ->
+        key(request) {
+            PinDialog(tv, protection, request.create, { pinRequest = null }) {
+                pinRequest = null
+                request.confirm()
+            }
+        }
+    }
     val liveCatalog = catalogs[CatalogSection.LIVE]?.getOrNull()
-    val liveItems = remember(liveCatalog, channelFilters) {
-        if (channelFilters.isEmpty()) liveCatalog?.channels.orEmpty()
+    val liveItems = remember(liveCatalog, channelFilters, deniedLive) {
+        val allowedChannels = liveCatalog?.let { catalog -> catalog.channels.filter { catalog.channelCategory(it) !in deniedLive } }.orEmpty()
+        if (channelFilters.isEmpty()) allowedChannels
         else {
             val filters = channelFilters.map(::ChannelNameFilter)
-            liveCatalog?.channels.orEmpty().filterNot { channel -> filters.any { it.matches(channel.name.orEmpty()) } }
+            allowedChannels.filterNot { channel -> filters.any { it.matches(channel.name.orEmpty()) } }
         }
     }
     val allGroups by key(liveItems, liveCatalog?.categories) {
@@ -308,7 +340,7 @@ internal fun LibraryScreen(
                         StreamVariant(requireNotNull(variant.channel.id), variant.quality)
                     }, preference = quality, preferListedStream = !groupChannels)
             }
-        }) else null) { playback = null } }
+        }) else null, showSubtitles = showSubtitles) { playback = null } }
         if (guideOpen) GuideDialog(tv, account, repository, visibleLive, variantsById, guideChannel, epgLimit) {
             guideOpen = false
         }
@@ -317,7 +349,14 @@ internal fun LibraryScreen(
 
     settings?.let { page ->
         LibrarySettings(
-            tv, page, { settings = it; displayChoice = null }, displayChoice, { displayChoice = it },
+            tv, page, { target ->
+                if (target == SettingsPage.PARENTAL) {
+                    pinRequest = PinRequest(!protection.configured) { settings = target }
+                } else {
+                    settings = target
+                    displayChoice = null
+                }
+            }, displayChoice, { displayChoice = it },
             settingsSection, { settingsSection = it }, catalogResult,
             hidden[settingsSection].orEmpty(), showNumbers, enabled,
             appearance, categoryLayout, {
@@ -330,6 +369,18 @@ internal fun LibraryScreen(
                 prefs.refreshInterval = it
             }, refreshing, refreshMessage,
             showLogos = showLogos,
+            lockedCategories = locked[settingsSection].orEmpty(),
+            toggleLock = { id ->
+                val previous = locked[settingsSection].orEmpty()
+                val updated = if (id in previous) previous - id else previous + id
+                protection.setLocked(settingsSection, updated)
+                locked[settingsSection] = updated
+                unlocked.remove(settingsSection)
+                if (activeSection == settingsSection && category == id) category = null
+            },
+            changePin = { pinRequest = PinRequest(true) {} },
+            showSubtitles = showSubtitles,
+            toggleSubtitles = { showSubtitles = !showSubtitles; prefs.showSubtitles = showSubtitles },
             filters = channelFilters,
             changeFilters = {
                 channelFilters = it
@@ -417,7 +468,10 @@ internal fun LibraryScreen(
 
     val movie = movieId?.let { id -> catalogs[CatalogSection.MOVIES]?.getOrNull()?.channels?.firstOrNull { it.id == id } }
     if (movie != null) {
-        MovieDetails(tv, account, movie, repository, logoLoader, close = { movieId = null }) { extension ->
+        MovieDetails(tv, account, movie, repository, logoLoader, close = { movieId = null },
+            download = { extension ->
+                queue(listOf(Playback(movie.name.orEmpty(), "movie", requireNotNull(movie.id), extension)))
+            }) { extension ->
             playback = Playback(movie.name.orEmpty(), "movie", requireNotNull(movie.id), extension)
         }
         return
@@ -435,6 +489,11 @@ internal fun LibraryScreen(
                 onReturnFocus = { returnEpisode = null },
                 retry = { seriesDetails.remove(requireNotNull(series.id)) },
                 close = { showEpisodes = false },
+                download = { episodes ->
+                    queue(episodes.mapNotNull { episode ->
+                        episode.id?.let { Playback("${series.name.orEmpty()} · ${episode.label()}", "series", it, episode.extension) }
+                    })
+                },
                 play = { episode ->
                     val id = requireNotNull(episode.id)
                     returnEpisode = id
@@ -455,12 +514,20 @@ internal fun LibraryScreen(
                 category = null
                 returnItem = null
             },
-            result = catalogResult,
+            result = availableCatalog,
             hidden = hidden[activeSection].orEmpty(),
             category = selectedCategory,
-            onCategory = {
-                category = it
-                returnItem = null
+            onCategory = { id ->
+                if (id in denied && id != null) {
+                    pinRequest = PinRequest(false) {
+                        unlocked[activeSection] = unlocked[activeSection].orEmpty() + id
+                        category = id
+                        returnItem = null
+                    }
+                } else {
+                    category = id
+                    returnItem = null
+                }
             },
             credentialsSaved = session.credentialsSaved,
             startupRefreshFailed = session.startupRefreshFailed && !liveRefreshed,
@@ -935,6 +1002,11 @@ private fun LibrarySettings(
     refreshMessage: String?,
     filters: Set<String>,
     changeFilters: (Set<String>) -> Unit,
+    showSubtitles: Boolean,
+    toggleSubtitles: () -> Unit,
+    lockedCategories: Set<String>,
+    toggleLock: (String) -> Unit,
+    changePin: () -> Unit,
     showLogos: Boolean,
     toggleLogos: () -> Unit,
     epgEnabled: Boolean,
@@ -962,6 +1034,16 @@ private fun LibrarySettings(
     var lastPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     val transfer = LocalTransfer.current
     var filterInput by rememberSaveable { mutableStateOf("") }
+    var editingFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    val filterFocus = remember { FocusRequester() }
+    val settingsList = key(page, displayChoice) { androidx.compose.foundation.lazy.rememberLazyListState() }
+    LaunchedEffect(editingFilter, page) {
+        if (page == SettingsPage.FILTERS && editingFilter != null) {
+            settingsList.scrollToItem(1)
+            withFrameNanos {}
+            if (tv) filterFocus.requestFocus()
+        }
+    }
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = if (tv) 36.dp else 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -976,6 +1058,7 @@ private fun LibrarySettings(
         CompositionLocalProvider(LocalSettingsAlignment provides true) {
         key(page, displayChoice) {
             LazyColumn(
+                state = settingsList,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -1025,6 +1108,7 @@ private fun LibrarySettings(
                                 }
                             }
                         } else when (displayChoice) {
+                                DisplayChoice.POSITION -> displayOptions(CategoryLayout.entries, layout, tv, { it.label }, changeLayout)
                                 DisplayChoice.THEME -> displayOptions(AppTheme.entries, appearance.theme, tv, { it.label }) { appearance.theme = it }
                                 DisplayChoice.COLOR -> displayOptions(ThemeColor.entries, appearance.color, tv, { it.label }) { appearance.color = it }
                                 DisplayChoice.INTERFACE_SIZE -> displayOptions(InterfaceSize.entries, appearance.size, tv, { it.label }) { appearance.size = it }
@@ -1034,10 +1118,7 @@ private fun LibrarySettings(
                         }
                         if (displayChoice == null) item { ToggleSetting(tv, "Mostra numero canale", showNumbers, onToggleNumbers) }
                     }
-                    SettingsPage.POSITION -> items(CategoryLayout.entries) { option ->
-                        CategoryAction(tv, option.label, option == layout, Modifier.fillMaxWidth(), { changeLayout(option) })
-                    }
-                    SettingsPage.LANGUAGE -> items(UiLanguage.entries) { option ->
+                    SettingsPage.LANGUAGE -> items(UiLanguage.displayOrder) { option ->
                         CategoryAction(tv, option.label, option == appearance.language, Modifier.fillMaxWidth(),
                             { appearance.language = option })
                     }
@@ -1056,6 +1137,7 @@ private fun LibrarySettings(
                         refreshMessage?.let { message -> item { Text(message, style = MaterialTheme.typography.bodySmall) } }
                     }
                     SettingsPage.PROVIDER -> {
+                        item { Action("Mostra QR delle impostazioni", tv, { transfer(TransferPage.OFFER_SETTINGS) }, Modifier.fillMaxWidth()) }
                         item { Action("Gestisci dal telefono via QR", tv, { transfer(TransferPage.RECEIVE_PROVIDER) }, Modifier.fillMaxWidth()) }
                         item { Action(if (tv) "Invia impostazioni a un dispositivo" else "Scansiona QR per collegare un dispositivo", tv,
                             { transfer(TransferPage.SEND) }, Modifier.fillMaxWidth()) }
@@ -1066,6 +1148,7 @@ private fun LibrarySettings(
                         item { Action("Rimuovi provider", tv, signOut, Modifier.fillMaxWidth()) }
                     }
                     SettingsPage.PLAYBACK -> {
+                        item { ToggleSetting(tv, "Mostra sottotitoli", showSubtitles, toggleSubtitles) }
                         item { ToggleSetting(tv, "Raggruppa qualità dello stesso canale", grouped, toggleGrouping) }
                         item { Text("Qualità predefinita della diretta", style = MaterialTheme.typography.titleSmall) }
                         items(ChannelQuality.entries) { option ->
@@ -1084,6 +1167,22 @@ private fun LibrarySettings(
                             item { Action("Apri guida TV", tv, openGuide, Modifier.fillMaxWidth()) }
                         }
                     }
+                    SettingsPage.STARTUP -> item { StartupSettings(tv, appearance) }
+                    SettingsPage.PARENTAL -> {
+                        item { Action("Cambia PIN", tv, changePin, Modifier.fillMaxWidth()) }
+                        items(CatalogSection.entries.filter { enabled[it] == true }) { option ->
+                            CategoryAction(tv, option.label, option == section, Modifier.fillMaxWidth(), { select(option) })
+                        }
+                        val source = catalog?.getOrNull()
+                        if (enabled[section] != true) item { Text("Catalogo disattivato.") }
+                        else if (source == null) item { CatalogStatus(tv, catalog, "Impossibile caricare il catalogo.", retry) }
+                        else items(if (section == CatalogSection.LIVE) source.liveCategories() else source.categories) { option ->
+                            option.id?.let { id ->
+                                ToggleSetting(tv, option.name.orEmpty(), id in lockedCategories, { toggleLock(id) })
+                            }
+                        }
+                    }
+                    SettingsPage.DOWNLOADS -> item { DownloadSettings(tv) }
                     SettingsPage.ABOUT -> item { AppInformation(tv) }
                     SettingsPage.FILTERS -> {
                         item {
@@ -1091,23 +1190,29 @@ private fun LibrarySettings(
                                 style = MaterialTheme.typography.bodySmall)
                         }
                         item {
-                            OutlinedTextField(filterInput, { filterInput = it.take(120) }, Modifier.fillMaxWidth(),
+                            OutlinedTextField(filterInput, { filterInput = it.take(120) }, Modifier.fillMaxWidth().focusRequester(filterFocus),
                                 singleLine = true, label = { Text("Nome o filtro del canale") },
                                 placeholder = { Text("%FHD%") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done))
                         }
                         item {
                             val pattern = filterInput.trim()
-                            Action("Aggiungi filtro", tv, {
-                                changeFilters(filters + pattern)
+                            Action(if (editingFilter == null) "Aggiungi filtro" else "Salva filtro", tv, {
+                                changeFilters((filters - setOfNotNull(editingFilter)) + pattern)
+                                editingFilter = null
                                 filterInput = ""
                             }, Modifier.fillMaxWidth(), enabled = pattern.isNotEmpty() &&
-                                filters.none { it.equals(pattern, ignoreCase = true) })
+                                filters.none { it != editingFilter && it.equals(pattern, ignoreCase = true) })
+                            if (editingFilter != null) Action("Annulla", tv, { editingFilter = null; filterInput = "" })
                         }
                         if (filters.isEmpty()) item { Text("Nessun filtro attivo.") }
                         items(filters.sorted(), key = { it }) { pattern ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 androidx.compose.material3.Text(pattern, Modifier.weight(1f), maxLines = 2)
-                                Action("Rimuovi filtro", tv, { changeFilters(filters - pattern) }, Modifier.weight(1f))
+                                Action("Modifica filtro", tv, { editingFilter = pattern; filterInput = pattern }, Modifier.weight(1f))
+                                Action("Rimuovi filtro", tv, {
+                                    if (editingFilter == pattern) { editingFilter = null; filterInput = "" }
+                                    changeFilters(filters - pattern)
+                                }, Modifier.weight(1f))
                             }
                         }
                     }
@@ -1130,7 +1235,7 @@ private fun <T> LazyListScope.displayOptions(
 }
 
 @Composable
-private fun ToggleSetting(tv: Boolean, label: String, checked: Boolean, toggle: () -> Unit) {
+internal fun ToggleSetting(tv: Boolean, label: String, checked: Boolean, toggle: () -> Unit) {
     CompactAction(tv, toggle, Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
         role = Role.Switch
         toggleableState = ToggleableState(checked)
@@ -1153,6 +1258,7 @@ private fun SeriesScreen(
     onReturnFocus: () -> Unit,
     retry: () -> Unit,
     close: () -> Unit,
+    download: (List<Episode>) -> Unit,
     play: (Episode) -> Unit
 ) {
     val initial = remember { FocusRequester() }
@@ -1176,12 +1282,20 @@ private fun SeriesScreen(
                 contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 seasons.forEach { season ->
-                    item { Text("Stagione ${season.number}", style = MaterialTheme.typography.titleLarge) }
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Stagione ${season.number}", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                            Action("Scarica stagione", tv, { download(season.episodes) })
+                        }
+                    }
                     items(season.episodes, key = { "${season.number}/${it.id}" }) { item ->
                         val shouldRestore = tv && item.id == returnEpisode
-                        Action(item.label(), tv, { play(item) },
-                            Modifier.fillMaxWidth().heightIn(min = 54.dp)
-                                .then(if (shouldRestore) Modifier.focusRequester(restore) else Modifier))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Action(item.label(), tv, { play(item) },
+                                Modifier.weight(1f).heightIn(min = 54.dp)
+                                    .then(if (shouldRestore) Modifier.focusRequester(restore) else Modifier))
+                            Action("Scarica episodio", tv, { download(listOf(item)) })
+                        }
                         if (shouldRestore) LaunchedEffect(item.id) {
                             withFrameNanos {}
                             restore.requestFocus()

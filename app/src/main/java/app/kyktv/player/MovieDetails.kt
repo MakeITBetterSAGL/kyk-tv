@@ -62,7 +62,7 @@ internal fun openExternal(context: Context, url: String): Boolean =
 @Composable
 internal fun MovieDetails(
     tv: Boolean, account: Account, item: Channel, repository: XtreamRepository, loader: ImageLoader,
-    close: () -> Unit, play: (String?) -> Unit
+    close: () -> Unit, download: (String?) -> Unit, play: (String?) -> Unit
 ) {
     val context = LocalContext.current
     val focus = remember { FocusRequester() }
@@ -93,6 +93,7 @@ internal fun MovieDetails(
             modifier = Modifier.height(160.dp).width(110.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Action("Riproduci", tv, { play(details?.stream?.extension ?: item.extension) }, selected = true)
+            Action("Scarica film", tv, { download(details?.stream?.extension ?: item.extension) })
             if (trailer != null) Action("Guarda trailer", tv, { browserUnavailable = !openExternal(context, trailer) })
         }
         if (browserUnavailable) Text("Nessuna app disponibile per aprire il link.")

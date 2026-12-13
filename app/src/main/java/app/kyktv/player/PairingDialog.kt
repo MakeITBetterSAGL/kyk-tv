@@ -22,7 +22,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-internal enum class TransferPage { RECEIVE_PROVIDER, RECEIVE_SETTINGS, SEND }
+internal enum class TransferPage { RECEIVE_PROVIDER, RECEIVE_SETTINGS, SEND, OFFER_SETTINGS, SCAN_SETTINGS }
 internal val LocalTransfer = staticCompositionLocalOf<(TransferPage) -> Unit> { {} }
 
 @Composable
@@ -32,6 +32,7 @@ internal fun PairingDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val hasCamera = context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)
     val mode = if (page == TransferPage.RECEIVE_SETTINGS) PairingMode.SETTINGS else PairingMode.PROVIDER
     var code by remember { mutableStateOf<String?>(null) }
     var received by remember { mutableStateOf<JSONObject?>(null) }
@@ -41,10 +42,31 @@ internal fun PairingDialog(
     var user by remember { mutableStateOf(account?.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
+    val scanningSettings = page == TransferPage.SCAN_SETTINGS
+    val offering = page == TransferPage.OFFER_SETTINGS
     var manualCode by remember { mutableStateOf("") }
     fun useCode(value: String) {
         address = runCatching { PairingAddress.parse(value.trim()) }.getOrNull()
-        message = if (address == null) "Codice QR non valido." else null
+        val target = address
+        message = if (target == null || scanningSettings != (target.mode == PairingMode.SETTINGS_OFFER)) {
+            address = null
+            "Codice QR non valido."
+        } else null
+        if (scanningSettings && target != null && address != null) {
+            sending = true
+            scope.launch {
+                try {
+                    received = receiveSettings(target)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    message = "Ricezione non riuscita. Verifica la rete locale e riapri il codice."
+                } finally {
+                    sending = false
+                    address = null
+                }
+            }
+        }
     }
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         val text = result.contents
@@ -53,10 +75,16 @@ internal fun PairingDialog(
         }
     }
     DisposableEffect(page) {
-        val receiver = if (page == TransferPage.SEND) null else runCatching {
-            PairingReceiver(mode, { data ->
-                android.os.Handler(android.os.Looper.getMainLooper()).post { received = data }
-            }).also {
+        val receiver = if (page == TransferPage.SEND || scanningSettings) null else runCatching {
+            val payload = if (offering) exportSettings(context, requireNotNull(account)) else null
+            PairingReceiver(if (offering) PairingMode.SETTINGS_OFFER else mode, { data ->
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    if (offering) {
+                        code = null
+                        message = "Dati inviati. Conferma sul dispositivo ricevente."
+                    } else received = data
+                }
+            }, offer = payload).also {
                 it.start(5_000, true)
                 code = it.code
             }
@@ -78,13 +106,21 @@ internal fun PairingDialog(
         title = { Text("Collega dispositivi") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (page == TransferPage.SEND) {
+                if (scanningSettings && received == null) {
+                    if (hasCamera) Action("Scansiona codice QR", tv, {
+                        message = null
+                        scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false))
+                    }, enabled = !sending)
+                    OutlinedTextField(manualCode, { manualCode = it.take(120) }, label = { Text("Codice di collegamento") },
+                        singleLine = true)
+                    Action("Collega", tv, { useCode(manualCode) }, enabled = manualCode.isNotBlank() && !sending)
+                } else if (page == TransferPage.SEND) {
                     if (address == null) {
-                        if (!tv) Action("Scansiona codice QR", tv, {
+                        if (hasCamera) Action("Scansiona codice QR", tv, {
                             message = null
                             scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false))
                         })
-                        if (tv) {
+                        if (!hasCamera || tv) {
                             OutlinedTextField(manualCode, { manualCode = it.take(120) }, label = { Text("Codice di collegamento") },
                                 singleLine = true)
                             Action("Collega", tv, { useCode(manualCode) }, enabled = manualCode.isNotBlank())
@@ -100,13 +136,16 @@ internal fun PairingDialog(
                     }
                 } else if (received != null) {
                     Text(if (received?.optBoolean("remove") == true) "Richiesta di rimozione del provider. Conferma per applicarla."
+                        else if (received?.optString("server")?.startsWith("http://", ignoreCase = true) == true)
+                            "Il provider usa HTTP. Le credenziali possono transitare senza cifratura verso il provider. Conferma solo se ti fidi della rete."
                         else "Dati ricevuti. Conferma per applicarli.")
                 } else {
-                    Text("Apri KYK TV sul telefono e scansiona il codice sulla stessa rete locale.")
+                    Text(if (offering) "Scansiona il codice dal nuovo dispositivo sulla stessa rete locale. Il trasferimento include le credenziali del provider."
+                        else "Apri KYK TV sul telefono e scansiona il codice sulla stessa rete locale.")
                     code?.let { value ->
                         val bitmap = remember(value) { pairingQr(value) }
                         Image(bitmap.asImageBitmap(), contentDescription = "Codice QR", modifier = Modifier.size(240.dp))
-                        if (mode == PairingMode.SETTINGS) {
+                        if (mode == PairingMode.SETTINGS || offering) {
                             Text("Codice di collegamento")
                             androidx.compose.foundation.text.selection.SelectionContainer {
                                 Text(value)
@@ -121,8 +160,8 @@ internal fun PairingDialog(
             val target = address
             val data = received
             if (data != null) {
-                Action("Applica", tv, { apply(mode, data); close() })
-            } else if (target != null && (target.mode == PairingMode.PROVIDER || account != null)) {
+                Action("Applica", tv, { apply(if (scanningSettings) PairingMode.SETTINGS else mode, data); close() })
+            } else if (!scanningSettings && target != null && (target.mode == PairingMode.PROVIDER || account != null)) {
                 Action("Invia", tv, {
                     scope.launch {
                         sending = true

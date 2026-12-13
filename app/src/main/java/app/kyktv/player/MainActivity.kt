@@ -120,6 +120,9 @@ class MainActivity : ComponentActivity() {
                     density.fontScale * appearance.textSize.scale / appearance.size.scale
                 ),
                 LocalUiLanguage provides appearance.language,
+                androidx.compose.ui.platform.LocalLayoutDirection provides
+                    if (appearance.language == UiLanguage.AR) androidx.compose.ui.unit.LayoutDirection.Rtl
+                    else androidx.compose.ui.unit.LayoutDirection.Ltr,
                 LocalTransfer provides { transferPage = it }
             ) {
                 MaterialTheme(colorScheme = colors, typography = typography) {
@@ -317,6 +320,7 @@ private fun LoginScreen(
                 { login(server, username, password) }, enabled = !session.busy, selected = true)
             if (cancel != null) Action("Annulla", tv, cancel, enabled = !session.busy)
             if (existing == null && !session.busy) {
+                Action("Scansiona QR delle impostazioni", tv, { transfer(TransferPage.SCAN_SETTINGS) })
                 Action("Ricevi impostazioni via QR", tv, { transfer(TransferPage.RECEIVE_SETTINGS) })
                 Action("Ricevi provider via QR", tv, { transfer(TransferPage.RECEIVE_PROVIDER) })
                 if (!tv) Action("Collega tramite QR", false, { transfer(TransferPage.SEND) })

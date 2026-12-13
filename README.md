@@ -16,6 +16,18 @@ Android checks the signing certificate when updating an installed app. If you pr
 - Pair devices on the same local network to configure a provider from a phone or transfer settings during setup.
 - Change the app language, theme, font, interface scale, and text size.
 
+## Changes in 1.1
+
+- **Settings → Display → Category position** now contains the category layout options.
+- **Settings → Startup** can open KYK TV at boot on compatible devices. Android may block background launches, in which case KYK TV can post a notification if allowed.
+- **Settings → Provider → Show settings QR code** prepares an encrypted, single-use code. Scan it at first launch on the new device, or enter the pairing code on a TV without a camera. Both devices must be on the same local network. The transfer includes the active provider, portable preferences, and category PIN settings. Select a download folder separately on each device.
+- **Settings → Category lock** protects categories with a PIN. An unlocked category remains accessible until the library session ends or its lock settings change.
+- **Settings → Playback** sets default subtitle visibility. Select an available subtitle track from the player controls.
+- Channel filters can be edited. Playback failures show an error with retry options.
+- Download a film, an episode, or a full season from its detail or episode screen. **Settings → Downloads** selects a folder and shows batch progress. The Android folder picker can include removable storage and network folders exposed by an installed document provider. The default on Android 10 and newer is **Downloads/KYK TV**. Downloads support direct video files and continue while the app process is running.
+- Eleven additional languages are available for navigation and common controls. Remaining strings fall back to English where available.
+- The launcher icon combines the play symbol with the KYK TV wordmark.
+
 ## Build from source
 
 Install JDK 17 and Android SDK 35. Use the Gradle wrapper, or run the Windows equivalent with gradlew.bat.
