@@ -48,6 +48,12 @@ internal fun Text(
 }
 
 private val translations = mapOf(
+    "Episodi" to listOf("Episodes", "Épisodes", "Folgen", "Episodes"),
+    "Verifica aggiornamenti" to listOf("Check for updates", "Vérifier les mises à jour", "Auf Updates prüfen", "Soek vir opdaterings"),
+    "Aggiornamento disponibile" to listOf("Update available", "Mise à jour disponible", "Update verfügbar", "Opdatering beskikbaar"),
+    "Hai già la versione più recente." to listOf("You have the latest version.", "Vous avez la dernière version.", "Du hast die neueste Version.", "Jy het die jongste weergawe."),
+    "Impossibile verificare gli aggiornamenti." to listOf("Unable to check for updates.", "Impossible de vérifier les mises à jour.", "Updates können nicht geprüft werden.", "Kan nie vir opdaterings soek nie."),
+    "Scarica da GitHub" to listOf("Download from GitHub", "Télécharger depuis GitHub", "Von GitHub herunterladen", "Laai van GitHub af"),
     "Informazioni" to listOf("About", "À propos", "Info", "Meer oor"),
     "Riproduci" to listOf("Play", "Lire", "Abspielen", "Speel"),
     "Guarda trailer" to listOf("Watch trailer", "Voir la bande-annonce", "Trailer ansehen", "Kyk lokprent"),

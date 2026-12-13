@@ -78,7 +78,8 @@ data class Episode(
 )
 
 data class Season(val number: Int, val episodes: List<Episode>)
-internal data class SeriesResponse(val episodes: JsonElement?)
+internal data class SeriesResponse(val episodes: JsonElement?, val info: MovieInfo?)
+internal data class SeriesDetails(val seasons: List<Season>, val info: MovieInfo?)
 internal data class AuthResponse(@SerializedName("user_info") val user: UserInfo?)
 internal data class UserInfo(val auth: String?, val status: String?)
 
@@ -154,15 +155,18 @@ class XtreamRepository(
         return Catalog(categories, channels)
     }
 
-    suspend fun seasons(account: Account, id: Long): List<Season> {
-        val episodes = api(account).series(id, account.username, account.password).episodes ?: return emptyList()
+    suspend fun seasons(account: Account, id: Long): List<Season> = seriesDetails(account, id).seasons
+
+    internal suspend fun seriesDetails(account: Account, id: Long): SeriesDetails {
+        val response = api(account).series(id, account.username, account.password)
+        val episodes = response.episodes ?: return SeriesDetails(emptyList(), response.info)
         val groups = when {
             episodes.isJsonObject -> episodes.asJsonObject.entrySet().map { it.key.toIntOrNull() to it.value }
             episodes.isJsonArray && episodes.asJsonArray.any { it.isJsonObject } -> listOf(null to episodes)
             episodes.isJsonArray -> episodes.asJsonArray.mapIndexed { index, value -> index to value }
             else -> emptyList()
         }
-        return groups.flatMap { (number, group) ->
+        val seasons = groups.flatMap { (number, group) ->
             if (!group.isJsonArray) emptyList() else group.asJsonArray.mapNotNull { item ->
                 if (!item.isJsonObject) return@mapNotNull null
                 val episode = gson.fromJson(item, Episode::class.java)
@@ -171,5 +175,6 @@ class XtreamRepository(
         }.groupBy({ it.first }, { it.second }).toSortedMap().map { (number, items) ->
             Season(number, items.distinctBy { it.id }.sortedBy { it.number ?: Int.MAX_VALUE })
         }
+        return SeriesDetails(seasons, response.info)
     }
 }

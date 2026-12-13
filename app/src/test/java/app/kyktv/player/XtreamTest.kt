@@ -13,6 +13,13 @@ import org.junit.Test
 
 class XtreamTest {
     @Test
+    fun comparesReleaseVersionsNumerically() {
+        assertEquals(true, isNewerVersion("v1.0.0", "0.10.0"))
+        assertEquals(true, isNewerVersion("v1.10.0", "1.9.9"))
+        assertEquals(false, isNewerVersion("v1.0.0", "1.0.0"))
+    }
+
+    @Test
     fun loadsMovieDetailsFromTheVodEndpoint() = withProvider { server, repository ->
         server.enqueue(MockResponse().setBody("""
             {"info":{"plot":"Trama","rating":8,"reviews":[{"content":"Recensione"}],

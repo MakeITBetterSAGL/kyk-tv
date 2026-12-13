@@ -125,7 +125,7 @@ internal fun LibraryScreen(
     val catalogs = remember(account) { mutableStateMapOf(CatalogSection.LIVE to Result.success(session.catalog)) }
     var liveRefreshed by remember(account) { mutableStateOf(false) }
     LaunchedEffect(session.catalog) { catalogs[CatalogSection.LIVE] = Result.success(session.catalog) }
-    val seriesDetails = remember(account) { mutableStateMapOf<Long, Result<List<Season>>>() }
+    val seriesDetails = remember(account) { mutableStateMapOf<Long, Result<SeriesDetails>>() }
     var section by rememberSaveable { mutableStateOf(CatalogSection.LIVE) }
     var settings by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     var displayChoice by rememberSaveable { mutableStateOf<DisplayChoice?>(null) }
@@ -134,6 +134,7 @@ internal fun LibraryScreen(
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var seriesId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showEpisodes by rememberSaveable { mutableStateOf(false) }
     var movieId by rememberSaveable { mutableStateOf<Long?>(null) }
     var playback by rememberSaveable(stateSaver = listSaver<Playback?, Any>(
         save = { it?.let { item -> listOf(item.title, item.directory, item.id, item.extension.orEmpty(),
@@ -265,7 +266,7 @@ internal fun LibraryScreen(
     LaunchedEffect(seriesId, seasonResult) {
         val id = seriesId
         if (id != null && seasonResult == null) {
-            seriesDetails[id] = loadResult { repository.seasons(account, id) }
+            seriesDetails[id] = loadResult { repository.seriesDetails(account, id) }
         }
     }
 
@@ -275,6 +276,7 @@ internal fun LibraryScreen(
             settings == SettingsPage.DISPLAY && displayChoice != null -> displayChoice = null
             settings == SettingsPage.MENU -> settings = null
             settings != null -> settings = SettingsPage.MENU
+            seriesId != null && showEpisodes -> showEpisodes = false
             seriesId != null -> seriesId = null
             movieId != null -> movieId = null
             searching -> {
@@ -421,12 +423,18 @@ internal fun LibraryScreen(
         return
     }
     if (series != null) {
+        if (!showEpisodes) {
+            SeriesInformation(tv, account, series, seasonResult, logoLoader,
+                retry = { seriesDetails.remove(requireNotNull(series.id)) },
+                close = { seriesId = null }, episodes = { showEpisodes = true })
+            return
+        }
         savedLayout.SaveableStateProvider("series/${series.id}") {
             SeriesScreen(
-                tv, series.name.orEmpty(), seasonResult, returnEpisode,
+                tv, series.name.orEmpty(), seasonResult?.map { it.seasons }, returnEpisode,
                 onReturnFocus = { returnEpisode = null },
                 retry = { seriesDetails.remove(requireNotNull(series.id)) },
-                close = { seriesId = null },
+                close = { showEpisodes = false },
                 play = { episode ->
                     val id = requireNotNull(episode.id)
                     returnEpisode = id
@@ -508,6 +516,7 @@ internal fun LibraryScreen(
                     CatalogSection.SERIES -> {
                         returnEpisode = null
                         seriesId = id
+                        showEpisodes = false
                     }
                 }
             }
@@ -617,6 +626,7 @@ private fun CatalogScreen(
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+        val accordionBottomPadding = (maxHeight - 125.dp).coerceAtLeast(8.dp)
         val categoryWidth = ((maxWidth - gutter * 2) * 0.36f).coerceAtMost(if (tv) 208.dp else 180.dp)
         Column(Modifier.fillMaxSize().padding(horizontal = gutter), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SectionHeader(tv, section, visibleSections, initial, onSection, toggleSearch, settings)
@@ -660,7 +670,9 @@ private fun CatalogScreen(
                     val headers = listOf(shortcut) + categories
                     LazyVerticalGrid(
                         GridCells.Fixed(3),
-                        Modifier.weight(1f), state = accordionState, contentPadding = PaddingValues(8.dp),
+                        Modifier.weight(1f), state = accordionState,
+                        contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp,
+                            bottom = if (category != null) accordionBottomPadding else 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -680,6 +692,10 @@ private fun CatalogScreen(
                                 HideableCategory(tv, header, expanded, Modifier.fillMaxWidth().then(focus).then(down), hideCategory) {
                                     lastOpen = id
                                     onCategory(if (expanded) null else id)
+                                    if (!expanded) {
+                                        pendingHeader = if (tv) id else null
+                                        accordionState.requestScrollToItem(headerIndex)
+                                    }
                                 }
                                 if (tv && needsFocus) {
                                     LaunchedEffect(id) {
@@ -703,11 +719,10 @@ private fun CatalogScreen(
                                         val lastRow = if (live) index / 3 == content.lastIndex / 3
                                             else focused != null && last != null && focused.row == last.row
                                         if (!lastRow) false else {
-                                            val offset = (focused?.offset?.y ?: 0).coerceIn(0, (info.viewportEndOffset / 2).coerceAtLeast(0))
                                             lastOpen = next
                                             pendingHeader = next
                                             onCategory(next)
-                                            accordionState.requestScrollToItem(headerIndex + 1, -offset)
+                                            accordionState.requestScrollToItem(headerIndex + 1)
                                             true
                                         }
                                     } else Modifier
