@@ -60,9 +60,9 @@ class MainActivity : ComponentActivity() {
     private val model by viewModels<SessionViewModel>()
     private var usingRemote by mutableStateOf(false)
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         detectRemote(event)
-        return super.dispatchKeyEvent(event)
+        return super.onKeyDown(keyCode, event)
     }
 
     private fun detectRemote(event: KeyEvent) {
