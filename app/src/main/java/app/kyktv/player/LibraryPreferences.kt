@@ -137,6 +137,17 @@ internal class LibraryPreferences(context: Context, account: Account) {
         preferences.edit().putBoolean("$accountKey/${section.name}/enabled", enabled).apply()
     }
 
+    var liveCategoryOrder: List<String>
+        get() = preferences.getString("$accountKey/live_category_order", null)?.let { value ->
+            runCatching {
+                val ids = org.json.JSONArray(value)
+                List(ids.length()) { ids.getString(it) }
+            }.getOrDefault(emptyList())
+        }.orEmpty()
+        set(value) {
+            preferences.edit().putString("$accountKey/live_category_order", org.json.JSONArray(value).toString()).apply()
+        }
+
     var showSubtitles: Boolean
         get() = preferences.getBoolean("$accountKey/subtitles", true)
         set(value) { preferences.edit().putBoolean("$accountKey/subtitles", value).apply() }

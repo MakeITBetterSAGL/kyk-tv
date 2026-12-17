@@ -133,7 +133,7 @@ internal fun MediaDescription(info: MovieInfo?) {
 @Composable
 internal fun SeriesInformation(
     tv: Boolean, account: Account, item: Channel, result: Result<SeriesDetails>?, loader: ImageLoader,
-    retry: () -> Unit, close: () -> Unit, episodes: () -> Unit
+    retry: () -> Unit, close: () -> Unit, episodes: () -> Unit, resume: (() -> Unit)?
 ) {
     val context = LocalContext.current
     val focus = remember { FocusRequester() }
@@ -149,6 +149,7 @@ internal fun SeriesInformation(
         }
         val trailer = trailerUrl(info?.trailer)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (resume != null) Action("Riprendi episodio", tv, resume)
             Action("Episodi", tv, episodes, enabled = details?.seasons?.isNotEmpty() == true, selected = true)
             if (trailer != null) Action("Guarda trailer", tv, { browserUnavailable = !openExternal(context, trailer) })
         }

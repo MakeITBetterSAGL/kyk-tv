@@ -28,6 +28,13 @@ Android checks the signing certificate when updating an installed app. If you pr
 - Eleven additional languages are available for navigation and common controls. Remaining strings fall back to English where available.
 - The launcher icon combines the play symbol with the KYK TV wordmark.
 
+## Changes in 1.1.1
+
+- Open **Recent series** in the series catalog and resume the last episode from its detail page. Playback position is saved per provider account.
+- Reorder live categories under **Settings → Manage categories → Live**. New categories appear after the saved order.
+- On TV, press **OK** or **Up** to show player controls. Left and Right still change live channels while the controls are hidden.
+- **Settings → Downloads** offers app storage for devices without a working folder picker. If the selected shared destination cannot be opened, KYK TV saves the video to app storage and can play it from the original film or episode screen.
+
 ## Build from source
 
 Install JDK 17 and Android SDK 35. Use the Gradle wrapper, or run the Windows equivalent with gradlew.bat.

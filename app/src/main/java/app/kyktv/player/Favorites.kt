@@ -38,10 +38,33 @@ internal abstract class FavoriteDao {
     }
 }
 
-@Database(entities = [Favorite::class, LiveSnapshot::class], version = 2, exportSchema = false)
+@Entity(primaryKeys = ["account", "series"])
+internal data class SeriesProgress(
+    val account: String,
+    val series: Long,
+    val episode: Long,
+    val position: Long,
+    val watchedAt: Long
+) {
+    val finished: Boolean get() = position == COMPLETED_POSITION
+
+    companion object { const val COMPLETED_POSITION = -1L }
+}
+
+@Dao
+internal interface SeriesProgressDao {
+    @Query("SELECT * FROM SeriesProgress WHERE account = :account ORDER BY watchedAt DESC")
+    fun observe(account: String): Flow<List<SeriesProgress>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun save(progress: SeriesProgress)
+}
+
+@Database(entities = [Favorite::class, LiveSnapshot::class, SeriesProgress::class], version = 3, exportSchema = false)
 internal abstract class FavoritesDatabase : RoomDatabase() {
     abstract fun favorites(): FavoriteDao
     abstract fun liveCache(): LiveSnapshotDao
+    abstract fun seriesProgress(): SeriesProgressDao
 
     companion object {
         @Volatile private var instance: FavoritesDatabase? = null
@@ -51,10 +74,16 @@ internal abstract class FavoritesDatabase : RoomDatabase() {
             }
         }
 
+        private val addSeriesProgress = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS SeriesProgress (account TEXT NOT NULL, series INTEGER NOT NULL, episode INTEGER NOT NULL, position INTEGER NOT NULL, watchedAt INTEGER NOT NULL, PRIMARY KEY(account, series))")
+            }
+        }
+
         fun get(context: Context): FavoritesDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, FavoritesDatabase::class.java, "favorites.db"
-            ).addMigrations(addLiveCache).build().also { instance = it }
+            ).addMigrations(addLiveCache, addSeriesProgress).build().also { instance = it }
         }
     }
 }

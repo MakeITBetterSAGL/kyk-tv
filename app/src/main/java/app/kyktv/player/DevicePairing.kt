@@ -149,7 +149,7 @@ private fun preferencesJson(context: Context, name: String, prefix: String): JSO
 internal fun importSettings(context: Context, account: Account, payload: JSONObject) {
     val prefix = LibraryPreferences(context, account).accountKey + "/"
     val appearance = setOf("theme", "color", "size", "text_size", "language", "font")
-    val libraryStrings = setOf("layout", "refresh", "quality", "category_pin")
+    val libraryStrings = setOf("layout", "refresh", "quality", "category_pin", "live_category_order")
     val librarySets = CatalogSection.entries.map { it.name }.toSet() + "channel_filters" + CatalogSection.entries.map { "locked/${it.name}" }
     val libraryFlags = CatalogSection.entries.map { "${it.name}/enabled" }.toSet() +
         setOf("channel_numbers", "channel_logos", "epg_enabled", "group_channels", "subtitles")

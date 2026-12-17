@@ -1,4 +1,4 @@
-# KYK TV — v1.1.0
+# KYK TV — v1.1.1
 
 ## Scope
 Native Android phone and Android TV player with adaptive navigation, minimalist dark UI (#101113, accent #A7C7BD), Italian initial locale, and user-provided authorized Xtream-compatible accounts.

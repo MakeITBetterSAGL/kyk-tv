@@ -72,6 +72,11 @@ private const val FAVORITES = "\u0000favorites"
 private const val UNCATEGORIZED = "\u0000uncategorized"
 private const val ALL_CATEGORIES = "\u0000all"
 
+private fun List<Category>.orderedBy(order: List<String>): List<Category> {
+    val rank = order.withIndex().associate { it.value to it.index }
+    return sortedBy { rank[it.id] ?: Int.MAX_VALUE }
+}
+
 private fun Catalog.channelCategory(channel: Channel): String =
     channel.categoryId?.takeIf { it in categoryIds } ?: UNCATEGORIZED
 
@@ -113,7 +118,13 @@ internal fun LibraryScreen(
     }
     val liveCache = remember(context) { LiveCatalogCache(context.applicationContext) }
     val prefs = remember(account) { LibraryPreferences(context, account) }
-    val favoriteDao = remember(context) { FavoritesDatabase.get(context).favorites() }
+    val database = remember(context) { FavoritesDatabase.get(context) }
+    val favoriteDao = database.favorites()
+    val progressDao = database.seriesProgress()
+    val progressFlow = remember(prefs) { progressDao.observe(prefs.accountKey) }
+    val seriesHistory by progressFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    var recentSeries by rememberSaveable { mutableStateOf(false) }
+    var liveOrder by remember(prefs) { mutableStateOf(prefs.liveCategoryOrder) }
     val favoriteFlow = remember(favoriteDao, prefs) { favoriteDao.observe(prefs.accountKey) }
     val savedFavorites by favoriteFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val favorites = remember(savedFavorites) { savedFavorites.toSet() }
@@ -175,12 +186,17 @@ internal fun LibraryScreen(
     val seasonResult = seriesId?.let { seriesDetails[it] }
     val deniedLive = locked[CatalogSection.LIVE].orEmpty() - unlocked[CatalogSection.LIVE].orEmpty()
     val denied = locked[activeSection].orEmpty() - unlocked[activeSection].orEmpty()
-    val availableCatalog = remember(catalogResult, denied, activeSection) {
+    val availableCatalog = remember(catalogResult, denied, activeSection, liveOrder, recentSeries, seriesHistory) {
         catalogResult?.map { catalog ->
-            catalog.copy(categories = if (activeSection == CatalogSection.LIVE) catalog.liveCategories() else catalog.categories,
-                channels = catalog.channels.filter {
+            val visible = catalog.channels.filter {
                 (if (activeSection == CatalogSection.LIVE) catalog.channelCategory(it) else it.categoryId) !in denied
-            })
+            }
+            val recent = activeSection == CatalogSection.SERIES && recentSeries
+            val byId = if (recent) visible.associateBy { it.id } else emptyMap()
+            catalog.copy(
+                categories = if (activeSection == CatalogSection.LIVE) catalog.liveCategories().orderedBy(liveOrder) else catalog.categories,
+                channels = if (recent) seriesHistory.mapNotNull { byId[it.series] } else visible
+            )
         }
     }
     pinRequest?.let { request ->
@@ -212,7 +228,7 @@ internal fun LibraryScreen(
     }
     val selectedCategory = if (activeSection == CatalogSection.LIVE && categoryLayout != CategoryLayout.ACCORDION) {
         if (category == FAVORITES) FAVORITES
-        else liveCatalog?.liveCategories()?.let { categories ->
+        else liveCatalog?.liveCategories()?.orderedBy(liveOrder)?.let { categories ->
             categories.firstOrNull { it.id == category && it.id !in hidden[activeSection].orEmpty() }?.id
                 ?: categories.firstOrNull { it.id !in hidden[activeSection].orEmpty() }?.id
         }
@@ -302,7 +318,7 @@ internal fun LibraryScreen(
         }
     }
 
-    BackHandler(playback != null || settings != null || seriesId != null || movieId != null || searching || category != null) {
+    BackHandler(playback != null || settings != null || seriesId != null || movieId != null || searching || recentSeries || category != null) {
         when {
             playback != null -> playback = null
             settings == SettingsPage.DISPLAY && displayChoice != null -> displayChoice = null
@@ -315,6 +331,7 @@ internal fun LibraryScreen(
                 searching = false
                 query = ""
             }
+            recentSeries -> { recentSeries = false; returnItem = null }
             else -> {
                 returnItem = null
                 category = null
@@ -340,7 +357,11 @@ internal fun LibraryScreen(
                         StreamVariant(requireNotNull(variant.channel.id), variant.quality)
                     }, preference = quality, preferListedStream = !groupChannels)
             }
-        }) else null, showSubtitles = showSubtitles) { playback = null } }
+        }) else null, showSubtitles = showSubtitles, savePosition = it.seriesId?.let { id ->
+            { position: Long ->
+                scope.launch { progressDao.save(SeriesProgress(prefs.accountKey, id, it.id, position, System.currentTimeMillis())) }
+            }
+        }) { playback = null } }
         if (guideOpen) GuideDialog(tv, account, repository, visibleLive, variantsById, guideChannel, epgLimit) {
             guideOpen = false
         }
@@ -379,6 +400,8 @@ internal fun LibraryScreen(
                 if (activeSection == settingsSection && category == id) category = null
             },
             changePin = { pinRequest = PinRequest(true) {} },
+            liveOrder = liveOrder,
+            changeLiveOrder = { order -> liveOrder = order; prefs.liveCategoryOrder = order },
             showSubtitles = showSubtitles,
             toggleSubtitles = { showSubtitles = !showSubtitles; prefs.showSubtitles = showSubtitles },
             filters = channelFilters,
@@ -477,10 +500,24 @@ internal fun LibraryScreen(
         return
     }
     if (series != null) {
+        val history = seriesHistory.firstOrNull { it.series == series.id }
+        val episodes = seasonResult?.getOrNull()?.seasons.orEmpty().flatMap { it.episodes }
+        val lastEpisodeIndex = episodes.indexOfFirst { it.id == history?.episode && it.id != null }
+        val episodeToResume = if (lastEpisodeIndex < 0) null else {
+            val next = if (history?.finished == true) episodes.getOrNull(lastEpisodeIndex + 1) else null
+            next ?: episodes[lastEpisodeIndex]
+        }
+        fun playEpisode(episode: Episode) {
+            val id = requireNotNull(episode.id)
+            returnEpisode = id
+            playback = Playback(episode.label(), "series", id, episode.extension,
+                seriesId = series.id, startPosition = history?.takeIf { it.episode == id }?.position?.coerceAtLeast(0L) ?: 0L)
+        }
         if (!showEpisodes) {
             SeriesInformation(tv, account, series, seasonResult, logoLoader,
                 retry = { seriesDetails.remove(requireNotNull(series.id)) },
-                close = { seriesId = null }, episodes = { showEpisodes = true })
+                close = { seriesId = null }, episodes = { showEpisodes = true },
+                resume = episodeToResume?.let { episode -> { playEpisode(episode) } })
             return
         }
         savedLayout.SaveableStateProvider("series/${series.id}") {
@@ -494,11 +531,7 @@ internal fun LibraryScreen(
                         episode.id?.let { Playback("${series.name.orEmpty()} · ${episode.label()}", "series", it, episode.extension) }
                     })
                 },
-                play = { episode ->
-                    val id = requireNotNull(episode.id)
-                    returnEpisode = id
-                    playback = Playback(episode.label(), "series", id, episode.extension)
-                }
+                play = ::playEpisode
             )
         }
         return
@@ -511,10 +544,13 @@ internal fun LibraryScreen(
             visibleSections = CatalogSection.entries.filter { enabled[it] == true },
             onSection = {
                 section = it
+                recentSeries = false
                 category = null
                 returnItem = null
             },
             result = availableCatalog,
+            recentSeries = recentSeries,
+            toggleRecent = { recentSeries = !recentSeries; category = null; returnItem = null },
             hidden = hidden[activeSection].orEmpty(),
             category = selectedCategory,
             onCategory = { id ->
@@ -598,6 +634,8 @@ private fun CatalogScreen(
     visibleSections: List<CatalogSection>,
     onSection: (CatalogSection) -> Unit,
     result: Result<Catalog>?,
+    recentSeries: Boolean,
+    toggleRecent: () -> Unit,
     hidden: Set<String>,
     category: String?,
     onCategory: (String?) -> Unit,
@@ -635,7 +673,7 @@ private fun CatalogScreen(
     val gutter = if (tv) 36.dp else 16.dp
     val catalog = result?.getOrNull()
     val live = section == CatalogSection.LIVE
-    val accordion = categoryLayout == CategoryLayout.ACCORDION && query.isBlank()
+    val accordion = !recentSeries && categoryLayout == CategoryLayout.ACCORDION && query.isBlank()
     val categories = remember(catalog, hidden, live) {
         (if (live) catalog?.liveCategories() else catalog?.categories).orEmpty().filterNot { it.id in hidden }
     }
@@ -697,6 +735,8 @@ private fun CatalogScreen(
         val categoryWidth = ((maxWidth - gutter * 2) * 0.36f).coerceAtMost(if (tv) 208.dp else 180.dp)
         Column(Modifier.fillMaxSize().padding(horizontal = gutter), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SectionHeader(tv, section, visibleSections, initial, onSection, toggleSearch, settings)
+            if (section == CatalogSection.SERIES) Action("Serie recenti", tv, toggleRecent, selected = recentSeries)
+            if (recentSeries && catalog != null && content.isEmpty()) Text("Nessuna serie recente.")
             if (searching) {
                 OutlinedTextField(
                     query, onQuery, Modifier.fillMaxWidth().focusRequester(searchFocus), singleLine = true,
@@ -712,7 +752,7 @@ private fun CatalogScreen(
                 CatalogStatus(tv, result, "Impossibile caricare il catalogo.", retry)
                 return@Column
             }
-            if (categoryLayout == CategoryLayout.TOP) {
+            if (!recentSeries && categoryLayout == CategoryLayout.TOP) {
                 LazyRow(
                     Modifier.fillMaxWidth().focusGroup(),
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
@@ -729,7 +769,7 @@ private fun CatalogScreen(
                 }
             }
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (categoryLayout == CategoryLayout.LEFT) {
+                if (!recentSeries && categoryLayout == CategoryLayout.LEFT) {
                     VerticalCategories(tv, live, categories, category, categoryWidth, onCategory, hideCategory)
                 }
                 if (accordion) {
@@ -820,7 +860,7 @@ private fun CatalogScreen(
                         }
                     }
                 }
-                if (categoryLayout == CategoryLayout.RIGHT) {
+                if (!recentSeries && categoryLayout == CategoryLayout.RIGHT) {
                     VerticalCategories(tv, live, categories, category, categoryWidth, onCategory, hideCategory)
                 }
             }
@@ -1002,6 +1042,8 @@ private fun LibrarySettings(
     refreshMessage: String?,
     filters: Set<String>,
     changeFilters: (Set<String>) -> Unit,
+    liveOrder: List<String>,
+    changeLiveOrder: (List<String>) -> Unit,
     showSubtitles: Boolean,
     toggleSubtitles: () -> Unit,
     lockedCategories: Set<String>,
@@ -1085,7 +1127,7 @@ private fun LibrarySettings(
                             catalog?.getOrNull() == null -> item { CatalogStatus(tv, catalog, "Categorie non disponibili.", retry) }
                             else -> {
                                 val source = catalog.getOrNull()
-                                val categories = (if (section == CatalogSection.LIVE) source?.liveCategories() else source?.categories).orEmpty()
+                                val categories = (if (section == CatalogSection.LIVE) source?.liveCategories()?.orderedBy(liveOrder) else source?.categories).orEmpty()
                                 if (categories.isEmpty()) item { Text("Nessuna categoria disponibile.") }
                                 else item {
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1093,9 +1135,25 @@ private fun LibrarySettings(
                                         Action("Nascondi tutte", tv, hideAll, Modifier.weight(1f))
                                     }
                                 }
+                                if (section == CatalogSection.LIVE && liveOrder.isNotEmpty()) item {
+                                    Action("Ripristina ordine del provider", tv, { changeLiveOrder(emptyList()) })
+                                }
                                 items(categories, key = { requireNotNull(it.id) }) { item ->
                                     val id = requireNotNull(item.id)
                                     ToggleSetting(tv, item.name.orEmpty(), id !in hidden) { onToggleCategory(id) }
+                                    if (section == CatalogSection.LIVE) {
+                                        val index = categories.indexOf(item)
+                                        val ids = categories.mapNotNull { it.id }
+                                        fun move(step: Int) {
+                                            val reordered = ids.toMutableList()
+                                            reordered.add(index + step, reordered.removeAt(index))
+                                            changeLiveOrder(reordered)
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Action("Sposta su", tv, { move(-1) }, enabled = index > 0)
+                                            Action("Sposta giù", tv, { move(1) }, enabled = index < ids.lastIndex)
+                                        }
+                                    }
                                 }
                             }
                         }

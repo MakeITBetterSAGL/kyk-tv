@@ -1,12 +1,16 @@
 package app.kyktv.player
 
+import android.view.KeyEvent
 import android.view.View
 import android.view.Window
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.OptIn
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.AlertDialog
@@ -21,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.media3.common.C
 import androidx.media3.common.Tracks
 import androidx.media3.common.TrackSelectionOverride
@@ -59,7 +64,8 @@ internal data class StreamVariant(val id: Long, val quality: ChannelQuality)
 internal data class Playback(
     val title: String, val directory: String, val id: Long, val extension: String? = null,
     val variants: List<StreamVariant> = emptyList(), val preference: ChannelQuality = ChannelQuality.AUTO,
-    val preferListedStream: Boolean = false
+    val preferListedStream: Boolean = false,
+    val seriesId: Long? = null, val startPosition: Long = 0L
 ) {
     val live: Boolean get() = directory == "live"
 }
@@ -69,10 +75,11 @@ internal data class Playback(
 internal fun FullscreenPlayer(
     account: Account, playback: Playback, tv: Boolean, window: Window,
     loadProgram: (suspend () -> String?)? = null, openGuide: (() -> Unit)? = null,
-    zap: ((Int) -> Unit)? = null, showSubtitles: Boolean = true, close: () -> Unit
+    zap: ((Int) -> Unit)? = null, showSubtitles: Boolean = true, savePosition: ((Long) -> Unit)? = null, close: () -> Unit
 ) {
     val context = LocalContext.current
     val language = LocalUiLanguage.current
+    val remoteMode by rememberUpdatedState(tv)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val bandwidth = remember(context) { DefaultBandwidthMeter.getSingletonInstance(context) }
     val receivedBytes = remember { AtomicLong() }
@@ -120,7 +127,7 @@ internal fun FullscreenPlayer(
         }
         ExoPlayer.Builder(context)
             .setBandwidthMeter(bandwidth)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(measuredSource))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(context, measuredSource)))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
@@ -129,6 +136,21 @@ internal fun FullscreenPlayer(
     var transportStream by remember { mutableStateOf(false) }
     var resumePlayback by remember { mutableStateOf(true) }
     var controllerVisible by remember { mutableStateOf(false) }
+    var playing by remember { mutableStateOf(false) }
+    var started by remember { mutableStateOf(false) }
+    val persistPosition by rememberUpdatedState(savePosition)
+    val remoteFocus = remember { FocusRequester() }
+    val controlsFocus = remember { FocusRequester() }
+    fun saveProgress() {
+        if (started) persistPosition?.invoke(if (player.playbackState == Player.STATE_ENDED) SeriesProgress.COMPLETED_POSITION else player.currentPosition)
+    }
+    LaunchedEffect(player) {
+        if (savePosition != null) while (true) {
+            delay(5_000)
+            if (player.isPlaying) saveProgress()
+        }
+    }
+    BackHandler(tv && controllerVisible && !failure && !subtitleMenu && !qualityMenu) { controllerVisible = false }
     LaunchedEffect(controllerVisible) {
         if (!controllerVisible) return@LaunchedEffect
         var previous = receivedBytes.get()
@@ -163,7 +185,9 @@ internal fun FullscreenPlayer(
             if (transportStream) "ts" else "m3u8"
         } else playback.extension
         val media = MediaItem.Builder()
-            .setUri(account.streamUrl(playback.directory, playback.variants.getOrNull(variantIndex)?.id ?: playback.id, extension).toString())
+            .setUri(MediaDownloads.localUri(context, account, playback)
+                ?: android.net.Uri.parse(account.streamUrl(playback.directory,
+                    playback.variants.getOrNull(variantIndex)?.id ?: playback.id, extension).toString()))
         if (playback.live && !qualityChanged) {
             val height = when (playback.preference) {
                 ChannelQuality.SD -> 576
@@ -176,7 +200,8 @@ internal fun FullscreenPlayer(
                 .setMaxVideoSize(Int.MAX_VALUE, height).build()
         }
         if (extension.equals("m3u8", ignoreCase = true)) media.setMimeType(MimeTypes.APPLICATION_M3U8)
-        player.setMediaItem(media.build())
+        val position = if (playback.live) 0L else if (started) player.currentPosition else playback.startPosition
+        player.setMediaItem(media.build(), position)
         player.prepare()
         player.playWhenReady = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
     }
@@ -205,6 +230,11 @@ internal fun FullscreenPlayer(
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playing = isPlaying
+                if (isPlaying) started = true else saveProgress()
+            }
+            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) saveProgress() }
             override fun onVideoSizeChanged(size: VideoSize) { videoSize = size }
             override fun onTracksChanged(value: Tracks) { tracks = value }
 
@@ -214,6 +244,7 @@ internal fun FullscreenPlayer(
         }
         player.addListener(listener)
         onDispose {
+            saveProgress()
             view?.player = null
             player.removeListener(listener)
             player.release()
@@ -249,9 +280,14 @@ internal fun FullscreenPlayer(
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !showSubtitles).build()
     }
     LaunchedEffect(account, playback, transportStream, variantIndex) { prepare() }
-    LaunchedEffect(tv, failure, view) {
-        if (tv && failure) retryFocus.requestFocus()
-        else if (tv) view?.requestFocus()
+    LaunchedEffect(tv, failure, controllerVisible, qualityMenu, subtitleMenu) {
+        if (!tv || qualityMenu || subtitleMenu) return@LaunchedEffect
+        withFrameNanos {}
+        when {
+            failure -> retryFocus.requestFocus()
+            controllerVisible -> controlsFocus.requestFocus()
+            else -> remoteFocus.requestFocus()
+        }
     }
 
     val videoTracks = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { group ->
@@ -259,59 +295,67 @@ internal fun FullscreenPlayer(
             .map { index -> Triple(group.getTrackFormat(index).height, group.mediaTrackGroup, index) }
     }.distinctBy { it.first }.sortedBy { it.first }
     val hasQuality = qualities.distinct().size > 1 || videoTracks.size > 1
-    val canOpenQuality by rememberUpdatedState(hasQuality)
     val showGuide by rememberUpdatedState(openGuide)
     val zapChannel by rememberUpdatedState(zap)
     fun openQuality() { if (hasQuality) qualityMenu = true }
+    fun togglePlayback() {
+        if (player.isPlaying || player.playWhenReady) player.pause() else player.play()
+    }
     Box(Modifier.fillMaxSize().background(Color.Black).keepScreenOnWhilePlaying(player).onPreviewKeyEvent {
         val event = it.nativeKeyEvent
-        if (hasQuality && event.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
-            if (event.action == android.view.KeyEvent.ACTION_UP) openQuality()
+        val action: (() -> Unit)? = when (event.keyCode) {
+            KeyEvent.KEYCODE_MENU -> if (hasQuality) ::openQuality else null
+            KeyEvent.KEYCODE_GUIDE -> showGuide
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> ::togglePlayback
+            KeyEvent.KEYCODE_MEDIA_PLAY -> player::play
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> player::pause
+            KeyEvent.KEYCODE_MEDIA_REWIND -> { { player.seekBack() } }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { { player.seekForward() } }
+            else -> null
+        }
+        if (!tv || failure || action == null) false
+        else {
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) action()
             true
-        } else false
+        }
     }) {
         AndroidView(
             factory = { viewContext ->
                 val configuration = android.content.res.Configuration(viewContext.resources.configuration)
                 configuration.setLocale(java.util.Locale.forLanguageTag(language.tag))
-                object : PlayerView(viewContext.createConfigurationContext(configuration)) {
-                    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-                        val direction = when (event.keyCode) {
-                            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> -1
-                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> 1
-                            else -> 0
-                        }
-                        if (direction != 0 && zapChannel != null && !isControllerFullyVisible) {
-                            if (event.action == android.view.KeyEvent.ACTION_UP && !event.isCanceled) zapChannel?.invoke(direction)
-                            return true
-                        }
-                        if (showGuide != null && event.keyCode == android.view.KeyEvent.KEYCODE_GUIDE) {
-                            if (event.action == android.view.KeyEvent.ACTION_UP) showGuide?.invoke()
-                            return true
-                        }
-                        if (canOpenQuality && event.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
-                            if (event.action == android.view.KeyEvent.ACTION_UP) qualityMenu = true
-                            return true
-                        }
-                        return super.dispatchKeyEvent(event)
-                    }
-                }.apply {
+                PlayerView(viewContext.createConfigurationContext(configuration)).apply {
                     this.player = player
-                    isFocusable = tv
+                    isFocusable = false
                     controllerAutoShow = !playback.live
                     controllerShowTimeoutMs = 4_000
                     setControllerVisibilityListener(PlayerView.ControllerVisibilityListener {
-                        controllerVisible = it == View.VISIBLE
+                        if (!remoteMode) controllerVisible = it == View.VISIBLE
                     })
                     view = this
                 }
             },
             modifier = Modifier.fillMaxSize(),
             update = {
-                it.isFocusable = tv && !failure
-                it.useController = !failure
+                it.useController = !tv && !failure
             }
         )
+        if (tv && !controllerVisible && !failure) {
+            Box(Modifier.fillMaxSize().focusRequester(remoteFocus).onPreviewKeyEvent { key ->
+                val event = key.nativeKeyEvent
+                val step = when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> -1
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+                    else -> 0
+                }
+                val navigation = event.keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_CENTER ||
+                    event.keyCode in listOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A)
+                if (navigation && event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                    if (step != 0 && zapChannel != null) zapChannel?.invoke(step)
+                    else controllerVisible = true
+                }
+                navigation
+            }.focusable().pointerInput(Unit) { detectTapGestures { controllerVisible = true } })
+        }
         if (controllerVisible && !failure) {
             Row(
                 Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = if (tv) 36.dp else 12.dp, vertical = 8.dp),
@@ -330,6 +374,18 @@ internal fun FullscreenPlayer(
                     "${videoSize.width} × ${videoSize.height} px" else "— px"
                 Text("$pixels · $speed KB/s", Modifier.background(Color.Black.copy(alpha = 0.75f)).padding(8.dp),
                     color = Color.White)
+            }
+            if (tv) {
+                Row(
+                    Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (!playback.live) Action("−10 s", true, { player.seekBack() })
+                    Action(if (playing) "Pausa" else "Riproduci", true, ::togglePlayback, Modifier.focusRequester(controlsFocus))
+                    if (!playback.live) Action("+10 s", true, { player.seekForward() })
+                    Action("Nascondi comandi", true, { controllerVisible = false })
+                    Action("Indietro", true, close)
+                }
             }
             programTitle?.let { title ->
                 Text(title, Modifier.align(Alignment.BottomStart).safeDrawingPadding()
