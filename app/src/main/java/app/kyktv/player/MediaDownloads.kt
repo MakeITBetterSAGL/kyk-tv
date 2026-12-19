@@ -107,8 +107,9 @@ internal object MediaDownloads {
         var complete = false
         var targetFile = internalFile
         try {
-            client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-                if (!response.isSuccessful || response.code == 206) throw DownloadProblem("Il provider ha risposto con errore HTTP ${response.code}.")
+            val request = Request.Builder().url(url).header("Accept-Encoding", "identity").header("Range", "bytes=0-").build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw DownloadProblem("Il provider ha risposto con errore HTTP ${response.code}.")
                 val body = requireNotNull(response.body)
                 val type = body.contentType()
                 if (type?.type == "text" || type?.subtype in listOf("json", "xml", "vnd.apple.mpegurl", "x-mpegurl", "dash+xml")) {
@@ -158,31 +159,23 @@ internal object MediaDownloads {
                     if (internalFile.isFile) return Uri.fromFile(internalFile)
                     File.createTempFile("video-", ".part", directory).also { temporary = it }.outputStream()
                 }
-                var bytes = 0L
                 var lastProgress = 0L
-                val totalBytes = body.contentLength()
                 output.use { destination ->
-                    val source = body.byteStream()
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val count = source.read(buffer)
-                        if (count < 0) break
+                    copyMediaResponse(client, request, response, write = { buffer, count ->
                         try {
                             destination.write(buffer, 0, count)
                         } catch (error: java.io.IOException) {
                             if (sharedOutput != null) throw SharedStorageWriteException(error)
                             throw error
                         }
-                        bytes += count
+                    }, progress = { bytes, total ->
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (now - lastProgress >= 250L) {
-                            updates.value = updates.value.copy(bytes = bytes, totalBytes = totalBytes)
+                            updates.value = updates.value.copy(bytes = bytes, totalBytes = total)
                             lastProgress = now
                         }
-                    }
+                    })
                 }
-                if (bytes == 0L || (totalBytes >= 0 && bytes != totalBytes)) throw DownloadProblem("Il trasferimento è incompleto.")
                 temporary?.let { if (!it.renameTo(targetFile)) throw DownloadProblem("Impossibile salvare il file nella cartella scelta.") }
                 if (Build.VERSION.SDK_INT >= 29) sharedFile?.let {
                     val finalized = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
@@ -205,7 +198,7 @@ internal object MediaDownloads {
     }
 }
 
-private class DownloadProblem(val description: String) : Exception()
+internal class DownloadProblem(val description: String) : Exception()
 
 private fun downloadError(error: Exception): String = when (error) {
     is DownloadProblem -> error.description

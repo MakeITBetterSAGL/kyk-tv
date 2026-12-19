@@ -43,6 +43,12 @@ Android checks the signing certificate when updating an installed app. If you pr
 - Downloads show per-file progress and the reason for a failure. Android 8 and 9 request write access for shared downloads. Newer versions use the system download collection or a folder grant.
 - **Settings → About → Include beta versions** allows checks for public GitHub prereleases with an APK.
 
+## Changes in 1.2.1
+
+- Downloads accept complete HTTP 200 responses and assemble consecutive HTTP 206 ranges before indexing episodes as available offline.
+- The remote focus uses a dark version of the theme accent with white text.
+- **Settings → About → Download from GitHub** downloads the signed APK in the app and opens Android’s installer. Android may ask you to authorize KYK TV as an installation source.
+
 ## Build from source
 
 Install JDK 17 and Android SDK 35. Use the Gradle wrapper, or run the Windows equivalent with gradlew.bat.

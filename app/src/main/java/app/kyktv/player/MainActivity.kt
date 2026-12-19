@@ -31,6 +31,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalDensity
@@ -252,8 +253,8 @@ internal fun CompactAction(
             scale = TvButtonDefaults.scale(focusedScale = 1f),
             colors = TvButtonDefaults.colors(
                 containerColor = container, contentColor = foreground,
-                focusedContainerColor = colors.onSurface,
-                focusedContentColor = colors.surface
+                focusedContainerColor = focusColor(colors.primary),
+                focusedContentColor = Color.White
             )) {
             content()
         }
@@ -271,6 +272,12 @@ internal fun CompactAction(
             content()
         }
     }
+}
+
+internal fun focusColor(accent: Color): Color {
+    var color = lerp(accent, Color.Black, 0.45f)
+    while (color.luminance() > 0.18f) color = lerp(color, Color.Black, 0.15f)
+    return color
 }
 
 @Composable

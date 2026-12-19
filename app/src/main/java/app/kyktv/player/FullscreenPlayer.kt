@@ -512,7 +512,7 @@ private fun TvSeekBar(player: Player) {
         position = target.coerceIn(0L, duration)
         player.seekTo(position)
     }
-    val color = if (focused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary
+    val color = if (focused) focusColor(MaterialTheme.colorScheme.primary) else MaterialTheme.colorScheme.primary
     Slider(
         value = (position.toDouble() / duration).toFloat(),
         onValueChange = { seek((it * duration).toLong()) },
