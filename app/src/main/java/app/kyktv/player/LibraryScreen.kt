@@ -344,12 +344,12 @@ internal fun LibraryScreen(
             seriesId != null && showEpisodes -> showEpisodes = false
             seriesId != null -> seriesId = null
             movieId != null -> movieId = null
+            offlineTitle != null -> offlineTitle = null
+            offlineSeries -> offlineSeries = false
             searching -> {
                 searching = false
                 query = ""
             }
-            offlineTitle != null -> offlineTitle = null
-            offlineSeries -> offlineSeries = false
             recentSeries -> { recentSeries = false; returnItem = null }
             else -> {
                 returnItem = null
@@ -381,7 +381,7 @@ internal fun LibraryScreen(
                 scope.launch { progressDao.save(SeriesProgress(prefs.accountKey, id, it.id, position, System.currentTimeMillis())) }
             }
         }) { playback = null } }
-        if (guideOpen) GuideDialog(tv, account, repository, visibleLive, variantsById, guideChannel, epgLimit) {
+        if (guideOpen) GuideDialog(tv, account, repository, visibleLive, variantsById, guideChannel, epgLimit, channelTextFilters) {
             guideOpen = false
         }
         return
@@ -507,7 +507,7 @@ internal fun LibraryScreen(
                 dismissButton = { Action("Annulla", tv, { confirmSignOut = false }) }
             )
         }
-        if (guideOpen) GuideDialog(tv, account, repository, visibleLive, variantsById, guideChannel, epgLimit) {
+        if (guideOpen) GuideDialog(tv, account, repository, visibleLive, variantsById, guideChannel, epgLimit, channelTextFilters) {
             guideOpen = false
         }
         return
@@ -519,8 +519,9 @@ internal fun LibraryScreen(
                 (episode.category !in locked[CatalogSection.SERIES].orEmpty() ||
                     episode.category in unlocked[CatalogSection.SERIES].orEmpty())
         }
-        val available by produceState<List<OfflineEpisode>?>(null, access, offlineTitle, downloadStatus.running) {
-            value = withContext(Dispatchers.IO) {
+        var available by remember(access, offlineTitle, downloadStatus.running) { mutableStateOf<List<OfflineEpisode>?>(null) }
+        LaunchedEffect(access, offlineTitle, downloadStatus.running) {
+            available = withContext(Dispatchers.IO) {
                 access.filter { item ->
                     runCatching {
                         context.contentResolver.openFileDescriptor(android.net.Uri.parse(item.uri), "r")?.use { true } ?: false
@@ -549,6 +550,20 @@ internal fun LibraryScreen(
         return
     }
     if (series != null) {
+        LaunchedEffect(series.id, seasonResult) {
+            val id = series.id ?: return@LaunchedEffect
+            withContext(Dispatchers.IO) {
+                val episodes = seasonResult?.getOrNull()?.seasons.orEmpty().flatMap { it.episodes }
+                for (episode in episodes) {
+                    val episodeId = episode.id ?: continue
+                    val item = Playback(episode.label(), "series", episodeId, episode.extension)
+                    val uri = MediaDownloads.localUri(context, account, item) ?: continue
+                    offlineDao.indexExisting(OfflineEpisode(
+                        prefs.accountKey, episodeId, id, series.name.orEmpty(), series.categoryId, item.title, uri.toString()
+                    ))
+                }
+            }
+        }
         val history = seriesHistory.firstOrNull { it.series == series.id }
         val episodes = seasonResult?.getOrNull()?.seasons.orEmpty().flatMap { it.episodes }
         val lastEpisodeIndex = episodes.indexOfFirst { it.id == history?.episode && it.id != null }

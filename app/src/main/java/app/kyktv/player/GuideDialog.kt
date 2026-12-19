@@ -26,7 +26,7 @@ import java.util.Locale
 @Composable
 internal fun GuideDialog(
     tv: Boolean, account: Account, repository: XtreamRepository, channels: List<Channel>,
-    variants: Map<Long?, List<ChannelVariant>>, initiallySelected: Long?, limit: Int, close: () -> Unit
+    variants: Map<Long?, List<ChannelVariant>>, initiallySelected: Long?, limit: Int, textFilters: Set<String>, close: () -> Unit
 ) {
     var selected by remember { mutableStateOf(initiallySelected) }
     var retry by remember { mutableIntStateOf(0) }
@@ -59,7 +59,7 @@ internal fun GuideDialog(
 
     AlertDialog(
         onDismissRequest = close,
-        title = { Text(current?.name ?: "Guida TV (EPG)") },
+        title = { Text(current?.name?.let { cleanChannelName(it, textFilters) } ?: "Guida TV (EPG)") },
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 390.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val response = result
@@ -73,7 +73,7 @@ internal fun GuideDialog(
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (filtered.isEmpty()) item { Text("Nessun risultato.") }
                             items(filtered, key = { requireNotNull(it.id) }) { channel ->
-                                Action(channel.name.orEmpty(), tv, { selected = channel.id }, Modifier.fillMaxWidth())
+                                Action(cleanChannelName(channel.name.orEmpty(), textFilters), tv, { selected = channel.id }, Modifier.fillMaxWidth())
                             }
                         }
                     }

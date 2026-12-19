@@ -66,7 +66,7 @@ internal object MediaDownloads {
                         throw cancelled
                     } catch (error: Exception) {
                         failed++
-                        failure = downloadError(error)
+                        failure = "${item.title} · ${downloadError(error)}"
                     }
                     updates.value = DownloadStatus(true, completed, failed, items.size, savedLocally, item.title, error = failure)
                 }

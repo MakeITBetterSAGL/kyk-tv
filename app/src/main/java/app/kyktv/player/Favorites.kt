@@ -73,6 +73,9 @@ internal interface OfflineEpisodesDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun save(episode: OfflineEpisode)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun indexExisting(episode: OfflineEpisode)
 }
 
 @Database(entities = [Favorite::class, LiveSnapshot::class, SeriesProgress::class, OfflineEpisode::class], version = 4, exportSchema = false)
