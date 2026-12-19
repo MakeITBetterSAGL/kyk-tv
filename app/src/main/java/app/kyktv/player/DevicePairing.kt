@@ -142,7 +142,7 @@ internal fun exportSettings(context: Context, account: Account): JSONObject {
 private fun preferencesJson(context: Context, name: String, prefix: String): JSONObject =
     JSONObject().apply {
         context.getSharedPreferences(name, Context.MODE_PRIVATE).all.forEach { (key, value) ->
-            if (key.startsWith(prefix)) put(key.removePrefix(prefix), if (value is Set<*>) JSONArray(value) else value)
+            if (key.startsWith(prefix) && !(name == "appearance" && key == "beta_updates")) put(key.removePrefix(prefix), if (value is Set<*>) JSONArray(value) else value)
         }
     }
 
@@ -156,14 +156,14 @@ internal fun importSettings(context: Context, account: Account, payload: JSONObj
     for ((name, base) in listOf("appearance" to "", "library" to prefix)) {
         val values = payload.optJSONObject(name) ?: continue
         val editor = context.getSharedPreferences(name, Context.MODE_PRIVATE).edit()
-        val keys = if (name == "appearance") appearance + setOf("launch_on_boot", "beta_updates") else libraryStrings + librarySets + libraryFlags + "epg_limit"
+        val keys = if (name == "appearance") appearance + "launch_on_boot" else libraryStrings + librarySets + libraryFlags + "epg_limit"
         keys.forEach { editor.remove(base + it) }
         for (key in values.keys()) {
             val target = base + key
             val option = values.get(key)
             when {
                 name == "appearance" && key in appearance && option is String -> editor.putString(target, option)
-                name == "appearance" && key in setOf("launch_on_boot", "beta_updates") && option is Boolean -> editor.putBoolean(target, option)
+                name == "appearance" && key == "launch_on_boot" && option is Boolean -> editor.putBoolean(target, option)
                 name != "library" -> Unit
                 key in libraryStrings && option is String && (key != "category_pin" || CategoryPin.valid(option)) -> editor.putString(target, option)
                 key in libraryFlags && option is Boolean -> editor.putBoolean(target, option)

@@ -1,6 +1,6 @@
 # KYK TV
 
-- Develop on `develop` and promote verified, explicitly requested public releases to `main`.
+- Develop directly on `main`. Publish verified stable GitHub releases when explicitly requested.
 - Read `docs/PROJECT.md` before changing scope or architecture.
 - Use Kotlin, Jetpack Compose for phone and Compose for TV controls, Media3, Retrofit/OkHttp and Android Keystore. Use Room when adding persistent catalog or viewing data.
 - Keep the Android minimum at API 26 and the application ID at `app.kyktv.player` unless the project requirements change.
