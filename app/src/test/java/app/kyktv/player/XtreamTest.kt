@@ -17,6 +17,9 @@ class XtreamTest {
         assertEquals(true, isNewerVersion("v1.0.0", "0.10.0"))
         assertEquals(true, isNewerVersion("v1.10.0", "1.9.9"))
         assertEquals(false, isNewerVersion("v1.0.0", "1.0.0"))
+        assertEquals(true, isNewerVersion("v1.2.0-beta.2", "1.1.1"))
+        assertEquals(true, isNewerVersion("v1.2.0-beta.10", "1.2.0-beta.2"))
+        assertEquals(false, isNewerVersion("v1.2.0-beta.2", "1.2.0"))
     }
 
     @Test

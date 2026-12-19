@@ -160,6 +160,10 @@ internal class LibraryPreferences(context: Context, account: Account) {
         get() = preferences.getBoolean("$accountKey/channel_logos", true)
         set(value) { preferences.edit().putBoolean("$accountKey/channel_logos", value).apply() }
 
+    var channelTextFilters: Set<String>
+        get() = preferences.getStringSet("$accountKey/channel_text_filters", emptySet()).orEmpty().toSet()
+        set(value) { preferences.edit().putStringSet("$accountKey/channel_text_filters", value).apply() }
+
     var channelFilters: Set<String>
         get() = preferences.getStringSet("$accountKey/channel_filters", emptySet()).orEmpty().toSet()
         set(value) { preferences.edit().putStringSet("$accountKey/channel_filters", value).apply() }

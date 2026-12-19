@@ -150,20 +150,20 @@ internal fun importSettings(context: Context, account: Account, payload: JSONObj
     val prefix = LibraryPreferences(context, account).accountKey + "/"
     val appearance = setOf("theme", "color", "size", "text_size", "language", "font")
     val libraryStrings = setOf("layout", "refresh", "quality", "category_pin", "live_category_order")
-    val librarySets = CatalogSection.entries.map { it.name }.toSet() + "channel_filters" + CatalogSection.entries.map { "locked/${it.name}" }
+    val librarySets = CatalogSection.entries.map { it.name }.toSet() + setOf("channel_filters", "channel_text_filters") + CatalogSection.entries.map { "locked/${it.name}" }
     val libraryFlags = CatalogSection.entries.map { "${it.name}/enabled" }.toSet() +
         setOf("channel_numbers", "channel_logos", "epg_enabled", "group_channels", "subtitles")
     for ((name, base) in listOf("appearance" to "", "library" to prefix)) {
         val values = payload.optJSONObject(name) ?: continue
         val editor = context.getSharedPreferences(name, Context.MODE_PRIVATE).edit()
-        val keys = if (name == "appearance") appearance + "launch_on_boot" else libraryStrings + librarySets + libraryFlags + "epg_limit"
+        val keys = if (name == "appearance") appearance + setOf("launch_on_boot", "beta_updates") else libraryStrings + librarySets + libraryFlags + "epg_limit"
         keys.forEach { editor.remove(base + it) }
         for (key in values.keys()) {
             val target = base + key
             val option = values.get(key)
             when {
                 name == "appearance" && key in appearance && option is String -> editor.putString(target, option)
-                name == "appearance" && key == "launch_on_boot" && option is Boolean -> editor.putBoolean(target, option)
+                name == "appearance" && key in setOf("launch_on_boot", "beta_updates") && option is Boolean -> editor.putBoolean(target, option)
                 name != "library" -> Unit
                 key in libraryStrings && option is String && (key != "category_pin" || CategoryPin.valid(option)) -> editor.putString(target, option)
                 key in libraryFlags && option is Boolean -> editor.putBoolean(target, option)

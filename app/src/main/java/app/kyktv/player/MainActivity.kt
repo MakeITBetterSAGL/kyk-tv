@@ -252,8 +252,8 @@ internal fun CompactAction(
             scale = TvButtonDefaults.scale(focusedScale = 1f),
             colors = TvButtonDefaults.colors(
                 containerColor = container, contentColor = foreground,
-                focusedContainerColor = if (selected) lerp(colors.primary, colors.onPrimary, 0.12f) else colors.primary,
-                focusedContentColor = colors.onPrimary
+                focusedContainerColor = colors.onSurface,
+                focusedContentColor = colors.surface
             )) {
             content()
         }

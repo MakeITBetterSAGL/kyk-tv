@@ -60,11 +60,27 @@ internal interface SeriesProgressDao {
     suspend fun save(progress: SeriesProgress)
 }
 
-@Database(entities = [Favorite::class, LiveSnapshot::class, SeriesProgress::class], version = 3, exportSchema = false)
+@Entity(primaryKeys = ["account", "episode"])
+internal data class OfflineEpisode(
+    val account: String, val episode: Long, val series: Long, val seriesTitle: String,
+    val category: String?, val title: String, val uri: String
+)
+
+@Dao
+internal interface OfflineEpisodesDao {
+    @Query("SELECT * FROM OfflineEpisode WHERE account = :account ORDER BY seriesTitle, episode")
+    fun observe(account: String): Flow<List<OfflineEpisode>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun save(episode: OfflineEpisode)
+}
+
+@Database(entities = [Favorite::class, LiveSnapshot::class, SeriesProgress::class, OfflineEpisode::class], version = 4, exportSchema = false)
 internal abstract class FavoritesDatabase : RoomDatabase() {
     abstract fun favorites(): FavoriteDao
     abstract fun liveCache(): LiveSnapshotDao
     abstract fun seriesProgress(): SeriesProgressDao
+    abstract fun offlineEpisodes(): OfflineEpisodesDao
 
     companion object {
         @Volatile private var instance: FavoritesDatabase? = null
@@ -80,10 +96,16 @@ internal abstract class FavoritesDatabase : RoomDatabase() {
             }
         }
 
+        private val addOfflineEpisodes = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS OfflineEpisode (account TEXT NOT NULL, episode INTEGER NOT NULL, series INTEGER NOT NULL, seriesTitle TEXT NOT NULL, category TEXT, title TEXT NOT NULL, uri TEXT NOT NULL, PRIMARY KEY(account, episode))")
+            }
+        }
+
         fun get(context: Context): FavoritesDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, FavoritesDatabase::class.java, "favorites.db"
-            ).addMigrations(addLiveCache, addSeriesProgress).build().also { instance = it }
+            ).addMigrations(addLiveCache, addSeriesProgress, addOfflineEpisodes).build().also { instance = it }
         }
     }
 }

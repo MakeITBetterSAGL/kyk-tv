@@ -14,6 +14,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Slider
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
@@ -65,7 +67,8 @@ internal data class Playback(
     val title: String, val directory: String, val id: Long, val extension: String? = null,
     val variants: List<StreamVariant> = emptyList(), val preference: ChannelQuality = ChannelQuality.AUTO,
     val preferListedStream: Boolean = false,
-    val seriesId: Long? = null, val startPosition: Long = 0L
+    val seriesId: Long? = null, val startPosition: Long = 0L,
+    val seriesTitle: String? = null, val seriesCategory: String? = null, val offlineUri: String? = null
 ) {
     val live: Boolean get() = directory == "live"
 }
@@ -185,7 +188,7 @@ internal fun FullscreenPlayer(
             if (transportStream) "ts" else "m3u8"
         } else playback.extension
         val media = MediaItem.Builder()
-            .setUri(MediaDownloads.localUri(context, account, playback)
+            .setUri(playback.offlineUri?.let(android.net.Uri::parse) ?: MediaDownloads.localUri(context, account, playback)
                 ?: android.net.Uri.parse(account.streamUrl(playback.directory,
                     playback.variants.getOrNull(variantIndex)?.id ?: playback.id, extension).toString()))
         if (playback.live && !qualityChanged) {
@@ -376,15 +379,19 @@ internal fun FullscreenPlayer(
                     color = Color.White)
             }
             if (tv) {
-                Row(
-                    Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    Modifier.align(Alignment.BottomCenter).safeDrawingPadding()
+                        .fillMaxWidth().background(Color.Black.copy(alpha = 0.8f)).padding(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (!playback.live) Action("−10 s", true, { player.seekBack() })
-                    Action(if (playing) "Pausa" else "Riproduci", true, ::togglePlayback, Modifier.focusRequester(controlsFocus))
-                    if (!playback.live) Action("+10 s", true, { player.seekForward() })
-                    Action("Nascondi comandi", true, { controllerVisible = false })
-                    Action("Indietro", true, close)
+                    if (!playback.live) TvSeekBar(player)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!playback.live) Action("−10 s", true, { player.seekBack() })
+                        Action(if (playing) "Pausa" else "Riproduci", true, ::togglePlayback, Modifier.focusRequester(controlsFocus))
+                        if (!playback.live) Action("+10 s", true, { player.seekForward() })
+                        Action("Nascondi comandi", true, { controllerVisible = false })
+                        Action("Indietro", true, close)
+                    }
                 }
             }
             programTitle?.let { title ->
@@ -486,6 +493,48 @@ internal fun FullscreenPlayer(
             confirmButton = { Action("Chiudi", tv, { qualityMenu = false }) }
         )
     }
+}
+
+@Composable
+private fun TvSeekBar(player: Player) {
+    var duration by remember(player) { mutableLongStateOf(0L) }
+    var position by remember(player) { mutableLongStateOf(0L) }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(player) {
+        while (true) {
+            duration = player.duration.takeIf { player.isCurrentMediaItemSeekable && it > 0 } ?: 0L
+            position = player.currentPosition.coerceIn(0L, duration)
+            delay(350)
+        }
+    }
+    if (duration <= 0L) return
+    fun seek(target: Long) {
+        position = target.coerceIn(0L, duration)
+        player.seekTo(position)
+    }
+    val color = if (focused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary
+    Slider(
+        value = (position.toDouble() / duration).toFloat(),
+        onValueChange = { seek((it * duration).toLong()) },
+        colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = color, activeTrackColor = color),
+        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus }.onPreviewKeyEvent { event ->
+            val key = event.nativeKeyEvent
+            val offset = when (key.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> -10_000L
+                KeyEvent.KEYCODE_DPAD_RIGHT -> 10_000L
+                else -> 0L
+            }
+            if (offset != 0L && key.action == KeyEvent.ACTION_DOWN) seek(position + offset)
+            offset != 0L
+        }
+    )
+    Text("${playbackTime(position)} / ${playbackTime(duration)}", color = Color.White)
+}
+
+private fun playbackTime(milliseconds: Long): String {
+    val seconds = milliseconds / 1000
+    return if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
+        else "%d:%02d".format(seconds / 60, seconds % 60)
 }
 
 @Composable

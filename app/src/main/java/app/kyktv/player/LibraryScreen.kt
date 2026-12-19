@@ -28,6 +28,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
@@ -61,7 +62,7 @@ private enum class SettingsPage(val label: String) {
     MENU("Impostazioni"), CATALOGS("Attivazione cataloghi"), CATEGORIES("Gestione categorie"),
     STARTUP("Avvio"), DOWNLOADS("Download"), PARENTAL("Blocco categorie"), DISPLAY("Visualizzazione"), LANGUAGE("Lingua"),
     REFRESH("Aggiornamento cataloghi"), PROVIDER("Gestione provider"), PLAYBACK("Riproduzione"),
-    EPG("Guida TV (EPG)"), FILTERS("Filtri per nascondere i canali"), ABOUT("Informazioni")
+    EPG("Guida TV (EPG)"), FILTERS("Filtri per nascondere i canali"), CHANNEL_TEXT("Nascondi testi dai canali"), ABOUT("Informazioni")
 }
 
 private enum class DisplayChoice(val label: String) {
@@ -95,6 +96,12 @@ internal fun LibraryScreen(
     val repository = remember { XtreamRepository() }
     var pendingDownloads by remember(account) { mutableStateOf<List<Playback>?>(null) }
     val downloadStatus by MediaDownloads.status.collectAsStateWithLifecycle()
+    val storagePermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) {
+        pendingDownloads?.let { MediaDownloads.start(context.applicationContext, account, it) }
+        pendingDownloads = null
+    }
     fun queue(items: List<Playback>) { if (items.isNotEmpty()) pendingDownloads = items }
     pendingDownloads?.let { items ->
         AlertDialog(
@@ -109,8 +116,12 @@ internal fun LibraryScreen(
             },
             confirmButton = {
                 Action("Scarica", tv, {
-                    MediaDownloads.start(context.applicationContext, account, items)
-                    pendingDownloads = null
+                    if (MediaDownloads.needsStoragePermission(context)) {
+                        storagePermission.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    } else {
+                        MediaDownloads.start(context.applicationContext, account, items)
+                        pendingDownloads = null
+                    }
                 }, enabled = !downloadStatus.running)
             },
             dismissButton = { Action("Annulla", tv, { pendingDownloads = null }) }
@@ -121,6 +132,11 @@ internal fun LibraryScreen(
     val database = remember(context) { FavoritesDatabase.get(context) }
     val favoriteDao = database.favorites()
     val progressDao = database.seriesProgress()
+    val offlineDao = database.offlineEpisodes()
+    val offlineFlow = remember(prefs) { offlineDao.observe(prefs.accountKey) }
+    val savedEpisodes by offlineFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    var offlineSeries by rememberSaveable { mutableStateOf(false) }
+    var offlineTitle by rememberSaveable { mutableStateOf<Long?>(null) }
     val progressFlow = remember(prefs) { progressDao.observe(prefs.accountKey) }
     val seriesHistory by progressFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     var recentSeries by rememberSaveable { mutableStateOf(false) }
@@ -145,6 +161,7 @@ internal fun LibraryScreen(
     var showSubtitles by remember(prefs) { mutableStateOf(prefs.showSubtitles) }
     var showNumbers by remember(prefs) { mutableStateOf(prefs.showChannelNumbers) }
     var showLogos by remember(prefs) { mutableStateOf(prefs.showChannelLogos) }
+    var channelTextFilters by remember(prefs) { mutableStateOf(prefs.channelTextFilters) }
     var channelFilters by remember(prefs) { mutableStateOf(prefs.channelFilters) }
     var epgEnabled by remember(prefs) { mutableStateOf(prefs.epgEnabled) }
     var epgLimit by remember(prefs) { mutableIntStateOf(prefs.epgLimit) }
@@ -318,7 +335,7 @@ internal fun LibraryScreen(
         }
     }
 
-    BackHandler(playback != null || settings != null || seriesId != null || movieId != null || searching || recentSeries || category != null) {
+    BackHandler(playback != null || settings != null || seriesId != null || movieId != null || searching || recentSeries || offlineSeries || category != null) {
         when {
             playback != null -> playback = null
             settings == SettingsPage.DISPLAY && displayChoice != null -> displayChoice = null
@@ -331,6 +348,8 @@ internal fun LibraryScreen(
                 searching = false
                 query = ""
             }
+            offlineTitle != null -> offlineTitle = null
+            offlineSeries -> offlineSeries = false
             recentSeries -> { recentSeries = false; returnItem = null }
             else -> {
                 returnItem = null
@@ -352,7 +371,7 @@ internal fun LibraryScreen(
             val next = if (index >= 0) activeChannels.getOrNull(index + step) else null
             next?.id?.let { id ->
                 returnItem = id
-                playback = Playback(next.displayName(showNumbers), "live", id,
+                playback = Playback(next.displayName(showNumbers, channelTextFilters), "live", id,
                     variants = variantsById[id].orEmpty().map { variant ->
                         StreamVariant(requireNotNull(variant.channel.id), variant.quality)
                     }, preference = quality, preferListedStream = !groupChannels)
@@ -404,10 +423,15 @@ internal fun LibraryScreen(
             changeLiveOrder = { order -> liveOrder = order; prefs.liveCategoryOrder = order },
             showSubtitles = showSubtitles,
             toggleSubtitles = { showSubtitles = !showSubtitles; prefs.showSubtitles = showSubtitles },
-            filters = channelFilters,
+            filters = if (page == SettingsPage.CHANNEL_TEXT) channelTextFilters else channelFilters,
             changeFilters = {
-                channelFilters = it
-                prefs.channelFilters = it
+                if (page == SettingsPage.CHANNEL_TEXT) {
+                    channelTextFilters = it
+                    prefs.channelTextFilters = it
+                } else {
+                    channelFilters = it
+                    prefs.channelFilters = it
+                }
             },
             toggleLogos = {
                 showLogos = !showLogos
@@ -489,6 +513,31 @@ internal fun LibraryScreen(
         return
     }
 
+    if (offlineSeries) {
+        val access = savedEpisodes.filter { episode ->
+            episode.category !in hidden[CatalogSection.SERIES].orEmpty() &&
+                (episode.category !in locked[CatalogSection.SERIES].orEmpty() ||
+                    episode.category in unlocked[CatalogSection.SERIES].orEmpty())
+        }
+        val available by produceState<List<OfflineEpisode>?>(null, access, offlineTitle, downloadStatus.running) {
+            value = withContext(Dispatchers.IO) {
+                access.filter { item ->
+                    runCatching {
+                        context.contentResolver.openFileDescriptor(android.net.Uri.parse(item.uri), "r")?.use { true } ?: false
+                    }.getOrDefault(false)
+                }
+            }
+        }
+        OfflineSeriesScreen(tv, available, offlineTitle, { offlineTitle = it },
+            close = { if (offlineTitle != null) offlineTitle = null else offlineSeries = false },
+            play = { item ->
+                val progress = seriesHistory.firstOrNull { it.series == item.series && it.episode == item.episode }
+                playback = Playback(item.title, "series", item.episode, seriesId = item.series,
+                    startPosition = progress?.position?.coerceAtLeast(0L) ?: 0L, offlineUri = item.uri)
+            })
+        return
+    }
+
     val movie = movieId?.let { id -> catalogs[CatalogSection.MOVIES]?.getOrNull()?.channels?.firstOrNull { it.id == id } }
     if (movie != null) {
         MovieDetails(tv, account, movie, repository, logoLoader, close = { movieId = null },
@@ -528,7 +577,10 @@ internal fun LibraryScreen(
                 close = { showEpisodes = false },
                 download = { episodes ->
                     queue(episodes.mapNotNull { episode ->
-                        episode.id?.let { Playback("${series.name.orEmpty()} · ${episode.label()}", "series", it, episode.extension) }
+                        episode.id?.let {
+                            Playback(episode.label(), "series", it, episode.extension, seriesId = series.id,
+                                seriesTitle = series.name, seriesCategory = series.categoryId)
+                        }
                     })
                 },
                 play = ::playEpisode
@@ -551,6 +603,7 @@ internal fun LibraryScreen(
             result = availableCatalog,
             recentSeries = recentSeries,
             toggleRecent = { recentSeries = !recentSeries; category = null; returnItem = null },
+            openOffline = { offlineTitle = null; offlineSeries = true },
             hidden = hidden[activeSection].orEmpty(),
             category = selectedCategory,
             onCategory = { id ->
@@ -568,6 +621,7 @@ internal fun LibraryScreen(
             credentialsSaved = session.credentialsSaved,
             startupRefreshFailed = session.startupRefreshFailed && !liveRefreshed,
             showNumbers = showNumbers,
+            channelTextFilters = channelTextFilters,
             showLogos = showLogos,
             categoryLayout = categoryLayout,
             searching = searching,
@@ -608,7 +662,7 @@ internal fun LibraryScreen(
                 when (activeSection) {
                     CatalogSection.LIVE -> {
                         activeChannels = channels
-                        val title = item.displayName(showNumbers)
+                        val title = item.displayName(showNumbers, channelTextFilters)
                     val variants = variantsById[id].orEmpty().map {
                             StreamVariant(requireNotNull(it.channel.id), it.quality)
                         }
@@ -636,12 +690,14 @@ private fun CatalogScreen(
     result: Result<Catalog>?,
     recentSeries: Boolean,
     toggleRecent: () -> Unit,
+    openOffline: () -> Unit,
     hidden: Set<String>,
     category: String?,
     onCategory: (String?) -> Unit,
     credentialsSaved: Boolean,
     startupRefreshFailed: Boolean,
     showNumbers: Boolean,
+    channelTextFilters: Set<String>,
     showLogos: Boolean,
     categoryLayout: CategoryLayout,
     searching: Boolean,
@@ -708,7 +764,7 @@ private fun CatalogScreen(
         val focus = if (shouldRestore) Modifier.focusRequester(restore) else Modifier
         if (live) {
             val favorite = item.id in favorites || groups[item.id]?.variants?.any { it.channel.id in favorites } == true
-            LiveTile(item, tv, showNumbers, showLogos, favorite, logoLoader, providerUrl, focus.then(extra),
+            LiveTile(item, tv, showNumbers, channelTextFilters, showLogos, favorite, logoLoader, providerUrl, focus.then(extra),
                 { open(item, content) }, { toggleFavorite(item) })
         } else {
             CompactAction(tv, { open(item, content) }, Modifier.fillMaxWidth().then(focus).then(extra), true, false, false) {
@@ -735,7 +791,12 @@ private fun CatalogScreen(
         val categoryWidth = ((maxWidth - gutter * 2) * 0.36f).coerceAtMost(if (tv) 208.dp else 180.dp)
         Column(Modifier.fillMaxSize().padding(horizontal = gutter), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SectionHeader(tv, section, visibleSections, initial, onSection, toggleSearch, settings)
-            if (section == CatalogSection.SERIES) Action("Serie recenti", tv, toggleRecent, selected = recentSeries)
+            if (section == CatalogSection.SERIES) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Action("Serie recenti", tv, toggleRecent, selected = recentSeries)
+                    Action("Serie offline", tv, openOffline)
+                }
+            }
             if (recentSeries && catalog != null && content.isEmpty()) Text("Nessuna serie recente.")
             if (searching) {
                 OutlinedTextField(
@@ -918,7 +979,7 @@ private fun HideableCategory(
 
 @Composable
 private fun LiveTile(
-    item: Channel, tv: Boolean, showNumber: Boolean, showLogo: Boolean, favorite: Boolean, loader: ImageLoader,
+    item: Channel, tv: Boolean, showNumber: Boolean, channelTextFilters: Set<String>, showLogo: Boolean, favorite: Boolean, loader: ImageLoader,
     providerUrl: HttpUrl, focus: Modifier, play: () -> Unit, toggle: () -> Unit
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -936,7 +997,7 @@ private fun LiveTile(
                     AsyncImage(logo.toString(), contentDescription = null, imageLoader = loader,
                         modifier = Modifier.size(if (tv) 34.dp else 22.dp))
                 }
-                val label = item.displayName(showNumber)
+                val label = item.displayName(showNumber, channelTextFilters)
                 if (tv) androidx.tv.material3.Text(label, Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.labelMedium,
                     overflow = TextOverflow.Ellipsis)
                 else androidx.compose.material3.Text(
@@ -1075,12 +1136,12 @@ private fun LibrarySettings(
     val focus = remember { FocusRequester() }
     var lastPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     val transfer = LocalTransfer.current
-    var filterInput by rememberSaveable { mutableStateOf("") }
-    var editingFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var filterInput by rememberSaveable(page) { mutableStateOf("") }
+    var editingFilter by rememberSaveable(page) { mutableStateOf<String?>(null) }
     val filterFocus = remember { FocusRequester() }
     val settingsList = key(page, displayChoice) { androidx.compose.foundation.lazy.rememberLazyListState() }
     LaunchedEffect(editingFilter, page) {
-        if (page == SettingsPage.FILTERS && editingFilter != null) {
+        if (page in listOf(SettingsPage.FILTERS, SettingsPage.CHANNEL_TEXT) && editingFilter != null) {
             settingsList.scrollToItem(1)
             withFrameNanos {}
             if (tv) filterFocus.requestFocus()
@@ -1140,7 +1201,6 @@ private fun LibrarySettings(
                                 }
                                 items(categories, key = { requireNotNull(it.id) }) { item ->
                                     val id = requireNotNull(item.id)
-                                    ToggleSetting(tv, item.name.orEmpty(), id !in hidden) { onToggleCategory(id) }
                                     if (section == CatalogSection.LIVE) {
                                         val index = categories.indexOf(item)
                                         val ids = categories.mapNotNull { it.id }
@@ -1149,10 +1209,13 @@ private fun LibrarySettings(
                                             reordered.add(index + step, reordered.removeAt(index))
                                             changeLiveOrder(reordered)
                                         }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Action("Sposta su", tv, { move(-1) }, enabled = index > 0)
-                                            Action("Sposta giù", tv, { move(1) }, enabled = index < ids.lastIndex)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            ToggleSetting(tv, item.name.orEmpty(), id !in hidden, Modifier.weight(1f)) { onToggleCategory(id) }
+                                            ReorderArrow(tv, true, index > 0) { move(-1) }
+                                            ReorderArrow(tv, false, index < ids.lastIndex) { move(1) }
                                         }
+                                    } else {
+                                        ToggleSetting(tv, item.name.orEmpty(), id !in hidden) { onToggleCategory(id) }
                                     }
                                 }
                             }
@@ -1242,9 +1305,10 @@ private fun LibrarySettings(
                     }
                     SettingsPage.DOWNLOADS -> item { DownloadSettings(tv) }
                     SettingsPage.ABOUT -> item { AppInformation(tv) }
-                    SettingsPage.FILTERS -> {
+                    SettingsPage.FILTERS, SettingsPage.CHANNEL_TEXT -> {
                         item {
-                            Text("Un testo semplice cerca ovunque nel nome. % e * sostituiscono qualsiasi sequenza.",
+                            Text(if (page == SettingsPage.CHANNEL_TEXT) "Il testo inserito viene rimosso dal nome senza nascondere il canale."
+                                else "Un testo semplice cerca ovunque nel nome. % e * sostituiscono qualsiasi sequenza.",
                                 style = MaterialTheme.typography.bodySmall)
                         }
                         item {
@@ -1293,8 +1357,20 @@ private fun <T> LazyListScope.displayOptions(
 }
 
 @Composable
-internal fun ToggleSetting(tv: Boolean, label: String, checked: Boolean, toggle: () -> Unit) {
-    CompactAction(tv, toggle, Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+internal fun ToggleSetting(tv: Boolean, label: String, checked: Boolean, toggle: () -> Unit) =
+    ToggleSetting(tv, label, checked, Modifier.fillMaxWidth(), toggle)
+
+@Composable
+private fun ReorderArrow(tv: Boolean, up: Boolean, enabled: Boolean, move: () -> Unit) {
+    val label = ui(if (up) "Sposta su" else "Sposta giù")
+    CompactAction(tv, move, Modifier.semantics { contentDescription = label }, enabled, false, false, icon = true) {
+        Text(if (up) "↑" else "↓")
+    }
+}
+
+@Composable
+private fun ToggleSetting(tv: Boolean, label: String, checked: Boolean, modifier: Modifier, toggle: () -> Unit) {
+    CompactAction(tv, toggle, modifier.heightIn(min = 48.dp).semantics {
         role = Role.Switch
         toggleableState = ToggleableState(checked)
     }, true, false, false) {
@@ -1330,6 +1406,8 @@ private fun SeriesScreen(
             Action("Indietro", tv, close, Modifier.focusRequester(initial))
             Text(name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
+        val downloads by MediaDownloads.status.collectAsStateWithLifecycle()
+        DownloadIndicator(downloads)
         val seasons = result?.getOrNull()
         if (seasons == null) {
             CatalogStatus(tv, result, "Impossibile caricare gli episodi.", retry)
@@ -1368,6 +1446,34 @@ private fun SeriesScreen(
 }
 
 @Composable
+private fun OfflineSeriesScreen(
+    tv: Boolean, available: List<OfflineEpisode>?, series: Long?, select: (Long) -> Unit,
+    close: () -> Unit, play: (OfflineEpisode) -> Unit
+) {
+    val focus = remember { FocusRequester() }
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Action("Indietro", tv, close, Modifier.focusRequester(focus))
+        val episodes = available.orEmpty().filter { series == null || it.series == series }
+        Text(episodes.firstOrNull()?.seriesTitle?.takeIf { series != null } ?: "Serie offline",
+            style = MaterialTheme.typography.headlineSmall)
+        when {
+            available == null -> CircularProgressIndicator(Modifier.size(24.dp))
+            episodes.isEmpty() -> Text("Nessun episodio disponibile offline.")
+            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (series == null) {
+                    items(episodes.distinctBy { it.series }, key = { it.series }) { item ->
+                        Action(item.seriesTitle, tv, { select(item.series) }, Modifier.fillMaxWidth())
+                    }
+                } else items(episodes, key = { it.episode }) { item ->
+                    Action(item.title, tv, { play(item) }, Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+    LaunchedEffect(tv, series) { if (tv) focus.requestFocus() }
+}
+
+@Composable
 private fun CatalogStatus(tv: Boolean, state: Result<*>?, error: String, retry: () -> Unit) {
     if (state == null) {
         CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp))
@@ -1377,8 +1483,17 @@ private fun CatalogStatus(tv: Boolean, state: Result<*>?, error: String, retry: 
     }
 }
 
-private fun Channel.displayName(showNumber: Boolean): String =
-    if (showNumber && !number.isNullOrBlank() && number != "0") "$number · ${name.orEmpty()}" else name.orEmpty()
+private fun Channel.displayName(showNumber: Boolean, textFilters: Set<String>): String {
+    val title = cleanChannelName(name.orEmpty(), textFilters)
+    return if (showNumber && !number.isNullOrBlank() && number != "0") "$number · $title" else title
+}
+
+internal fun cleanChannelName(name: String, filters: Set<String>): String {
+    if (filters.isEmpty()) return name
+    val cleaned = filters.asSequence().map(String::trim).filter(String::isNotEmpty)
+        .sortedByDescending(String::length).fold(name) { text, part -> text.replace(part, "", ignoreCase = true) }
+    return cleaned.replace(Regex("\\s{2,}"), " ").trim().ifBlank { name }
+}
 
 private fun Channel.matches(query: String): Boolean =
     name.orEmpty().contains(query, ignoreCase = true) || number == query

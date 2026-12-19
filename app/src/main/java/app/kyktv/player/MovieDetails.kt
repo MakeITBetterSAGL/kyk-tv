@@ -14,20 +14,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.content.pm.PackageInfoCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import com.google.gson.JsonElement
 import com.google.gson.annotations.SerializedName
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONObject
 
 internal data class MovieResponse(@SerializedName("info") val info: MovieInfo?, @SerializedName("movie_data") val stream: Channel?)
 
@@ -96,6 +90,8 @@ internal fun MovieDetails(
             Action("Scarica film", tv, { download(details?.stream?.extension ?: item.extension) })
             if (trailer != null) Action("Guarda trailer", tv, { browserUnavailable = !openExternal(context, trailer) })
         }
+        val downloads by MediaDownloads.status.collectAsStateWithLifecycle()
+        DownloadIndicator(downloads)
         if (browserUnavailable) Text("Nessuna app disponibile per aprire il link.")
         when {
             result == null -> CircularProgressIndicator(Modifier.size(24.dp))
@@ -153,6 +149,8 @@ internal fun SeriesInformation(
             Action("Episodi", tv, episodes, enabled = details?.seasons?.isNotEmpty() == true, selected = true)
             if (trailer != null) Action("Guarda trailer", tv, { browserUnavailable = !openExternal(context, trailer) })
         }
+        val downloads by MediaDownloads.status.collectAsStateWithLifecycle()
+        DownloadIndicator(downloads)
         if (browserUnavailable) Text("Nessuna app disponibile per aprire il link.")
         when {
             result == null -> CircularProgressIndicator(Modifier.size(24.dp))
@@ -168,58 +166,4 @@ internal fun SeriesInformation(
         }
     }
     LaunchedEffect(tv) { if (tv) focus.requestFocus() }
-}
-
-@Composable
-internal fun AppInformation(tv: Boolean) {
-    val context = LocalContext.current
-    val info = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0) }
-    var failed by remember { mutableStateOf(false) }
-    var checking by remember { mutableStateOf(false) }
-    var updateStatus by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-    Text("KYK TV", style = MaterialTheme.typography.titleMedium)
-    Text("${ui("Versione")} ${info.versionName} · ${PackageInfoCompat.getLongVersionCode(info)}")
-    Text("Player per Android e Android TV")
-    Action("Verifica aggiornamenti", tv, {
-        scope.launch {
-            checking = true
-            try {
-                val latest = latestReleaseVersion()
-                updateStatus = if (isNewerVersion(latest, info.versionName.orEmpty()))
-                    "v${latest.removePrefix("v")}" else "Hai già la versione più recente."
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                updateStatus = "Impossibile verificare gli aggiornamenti."
-            } finally {
-                checking = false
-            }
-        }
-    }, Modifier.fillMaxWidth(), enabled = !checking)
-    updateStatus?.let { status ->
-        Text(if (status.startsWith("v")) "${ui("Aggiornamento disponibile")} · $status" else status)
-    }
-    Action("Scarica da GitHub", tv, {
-        failed = !openExternal(context, "https://github.com/MakeITBetterSAGL/kyk-tv/releases/latest")
-    }, Modifier.fillMaxWidth())
-    if (failed) Text("Nessuna app disponibile per aprire il link.")
-}
-
-private suspend fun latestReleaseVersion(): String = withContext(Dispatchers.IO) {
-    val request = Request.Builder().url("https://api.github.com/repos/MakeITBetterSAGL/kyk-tv/releases/latest").build()
-    OkHttpClient().newCall(request).execute().use { response ->
-        check(response.isSuccessful)
-        JSONObject(requireNotNull(response.body).string()).getString("tag_name")
-    }
-}
-
-internal fun isNewerVersion(candidate: String, installed: String): Boolean {
-    fun version(value: String) = value.removePrefix("v").substringBefore('-').split('.').map { it.toInt() }
-    val remote = version(candidate)
-    val local = version(installed)
-    return (0 until maxOf(remote.size, local.size)).firstNotNullOfOrNull { index ->
-        val change = (remote.getOrNull(index) ?: 0).compareTo(local.getOrNull(index) ?: 0)
-        change.takeUnless { it == 0 }
-    } == 1
 }

@@ -35,6 +35,14 @@ Android checks the signing certificate when updating an installed app. If you pr
 - On TV, press **OK** or **Up** to show player controls. Left and Right still change live channels while the controls are hidden.
 - **Settings → Downloads** offers app storage for devices without a working folder picker. If the selected shared destination cannot be opened, KYK TV saves the video to app storage and can play it from the original film or episode screen.
 
+## Changes in 1.2
+
+- The TV player includes a seek bar for on-demand video. Select the bar and use Left or Right to seek. Focus and selection have separate button colors.
+- **Series → Offline series** lists available downloaded episodes. New downloads are indexed after the file is saved.
+- Live category rows have compact reorder arrows. **Settings → Hide text from channels** removes configured text from display names.
+- Downloads show per-file progress and the reason for a failure. Android 8 and 9 request write access for shared downloads. Newer versions use the system download collection or a folder grant.
+- **Settings → About → Include beta versions** allows checks for public GitHub prereleases with an APK.
+
 ## Build from source
 
 Install JDK 17 and Android SDK 35. Use the Gradle wrapper, or run the Windows equivalent with gradlew.bat.
