@@ -27,7 +27,7 @@ internal fun AppInformation(tv: Boolean) {
     val info = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0) }
     var busy by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf<Float?>(null) }
+    var progress by remember { mutableStateOf<TransferProgress?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var update by remember { mutableStateOf<ReleaseAsset?>(null) }
     var installPending by rememberSaveable { mutableStateOf(false) }
@@ -86,7 +86,8 @@ internal fun AppInformation(tv: Boolean) {
     Action("Scarica da GitHub", tv, { checkOrDownload(true) }, Modifier.fillMaxWidth(), enabled = !busy && !installPending)
     if (downloading) {
         Text("Download dell’aggiornamento in corso…")
-        val fraction = progress
+        progress?.let { Text(transferLabel(it)) }
+        val fraction = progress?.fraction
         if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
     }

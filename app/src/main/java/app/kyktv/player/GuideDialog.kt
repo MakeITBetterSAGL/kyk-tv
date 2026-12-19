@@ -58,7 +58,7 @@ internal fun GuideDialog(
     }
 
     AlertDialog(
-        onDismissRequest = close,
+        onDismissRequest = { if (selected != null && initiallySelected == null) selected = null else close() },
         title = { Text(current?.name?.let { cleanChannelName(it, textFilters) } ?: "Guida TV (EPG)") },
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 390.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -108,9 +108,6 @@ internal fun GuideDialog(
         confirmButton = {
             Action("Chiudi", tv, close, Modifier.focusRequester(focus))
             LaunchedEffect(tv) { if (tv) focus.requestFocus() }
-        },
-        dismissButton = {
-            if (selected != null && initiallySelected == null) Action("Indietro", tv, { selected = null })
         }
     )
 }

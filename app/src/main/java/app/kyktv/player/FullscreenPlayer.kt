@@ -78,7 +78,7 @@ internal data class Playback(
 internal fun FullscreenPlayer(
     account: Account, playback: Playback, tv: Boolean, window: Window,
     loadProgram: (suspend () -> String?)? = null, openGuide: (() -> Unit)? = null,
-    zap: ((Int) -> Unit)? = null, showSubtitles: Boolean = true, savePosition: ((Long) -> Unit)? = null, close: () -> Unit
+    zap: ((Int) -> Unit)? = null, showSubtitles: Boolean = true, savePosition: ((Long) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val language = LocalUiLanguage.current
@@ -153,7 +153,7 @@ internal fun FullscreenPlayer(
             if (player.isPlaying) saveProgress()
         }
     }
-    BackHandler(tv && controllerVisible && !failure && !subtitleMenu && !qualityMenu) { controllerVisible = false }
+
     LaunchedEffect(controllerVisible) {
         if (!controllerVisible) return@LaunchedEffect
         var previous = receivedBytes.get()
@@ -180,6 +180,9 @@ internal fun FullscreenPlayer(
         }
     }
     var view by remember { mutableStateOf<PlayerView?>(null) }
+    BackHandler(controllerVisible && !failure && !subtitleMenu && !qualityMenu) {
+        if (tv) controllerVisible = false else view?.hideController()
+    }
     val retryFocus = remember { FocusRequester() }
 
     fun prepare() {
@@ -365,7 +368,6 @@ internal fun FullscreenPlayer(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (!tv) Action("Indietro", false, close)
                 val qualityLabel = qualities.getOrNull(variantIndex)?.label
                 Text(listOfNotNull(playback.title, qualityLabel).joinToString(" · "),
                     Modifier.weight(1f).background(Color.Black.copy(alpha = 0.75f)).padding(8.dp),
@@ -390,7 +392,6 @@ internal fun FullscreenPlayer(
                         Action(if (playing) "Pausa" else "Riproduci", true, ::togglePlayback, Modifier.focusRequester(controlsFocus))
                         if (!playback.live) Action("+10 s", true, { player.seekForward() })
                         Action("Nascondi comandi", true, { controllerVisible = false })
-                        Action("Indietro", true, close)
                     }
                 }
             }
@@ -413,7 +414,6 @@ internal fun FullscreenPlayer(
                         transportStream = !transportStream
                     })
                 }
-                Action("Indietro", tv, close)
             }
         }
     }

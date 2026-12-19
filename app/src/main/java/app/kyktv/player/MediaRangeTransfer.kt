@@ -6,21 +6,23 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
-private val singleRange = Regex("""bytes (\d+)-(\d+)/(\d+)""", RegexOption.IGNORE_CASE)
+internal val singleRange = Regex("""bytes (\d+)-(\d+)/(\d+)""", RegexOption.IGNORE_CASE)
 
 internal suspend fun copyMediaResponse(
     client: OkHttpClient,
     request: Request,
     first: Response,
     write: (ByteArray, Int) -> Unit,
-    progress: (Long, Long) -> Unit
+    progress: (Long, Long) -> Unit,
+    initialOffset: Long = 0L,
+    initialTotal: Long = -1L
 ) {
     val buffer = ByteArray(64 * 1024)
     var response = first
-    var offset = 0L
-    var expectedTotal = -1L
+    var offset = initialOffset
+    var expectedTotal = initialTotal
     val strongTag = first.header("ETag")?.takeUnless { it.startsWith("W/") }
-    val validator = strongTag ?: first.header("Last-Modified")
+    val validator = request.header("If-Range") ?: strongTag ?: first.header("Last-Modified")
 
     while (true) {
         response.use { part ->

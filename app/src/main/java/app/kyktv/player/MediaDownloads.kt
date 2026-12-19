@@ -13,13 +13,13 @@ import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
 
 internal object MediaDownloads {
@@ -100,27 +100,24 @@ internal object MediaDownloads {
         val name = "$title-${item.id}.$extension"
         val resolver = context.contentResolver
         val internalFile = localFile(context, account, item)
-        val directory = requireNotNull(internalFile.parentFile)
+        if (internalFile.isFile) return Uri.fromFile(internalFile)
+        val stage = downloadMediaToStage(client, url, internalFile) { progress ->
+            updates.value = updates.value.copy(transfer = progress)
+        }
         var document: Uri? = null
         var temporary: File? = null
         var sharedFile: Uri? = null
         var complete = false
         var targetFile = internalFile
         try {
-            val request = Request.Builder().url(url).header("Accept-Encoding", "identity").header("Range", "bytes=0-").build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw DownloadProblem("Il provider ha risposto con errore HTTP ${response.code}.")
-                val body = requireNotNull(response.body)
-                val type = body.contentType()
-                if (type?.type == "text" || type?.subtype in listOf("json", "xml", "vnd.apple.mpegurl", "x-mpegurl", "dash+xml")) {
-                    throw DownloadProblem("Il provider non ha restituito un file video scaricabile.")
-                }
+            run {
+                val type = stage.mimeType
                 val sharedOutput = try {
                     if (privateStorage) null
                     else if (folder == null && Build.VERSION.SDK_INT >= 29) {
                         val values = ContentValues().apply {
                             put(MediaStore.Downloads.DISPLAY_NAME, name)
-                            put(MediaStore.Downloads.MIME_TYPE, type?.toString() ?: "application/octet-stream")
+                            put(MediaStore.Downloads.MIME_TYPE, type)
                             put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/KYK TV")
                             put(MediaStore.Downloads.IS_PENDING, 1)
                         }
@@ -129,7 +126,7 @@ internal object MediaDownloads {
                         requireNotNull(resolver.openOutputStream(created, "w"))
                     } else if (folder != null) {
                         val parent = DocumentsContract.buildDocumentUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder))
-                        val mime = type?.toString() ?: "application/octet-stream"
+                        val mime = type
                         val created = requireNotNull(DocumentsContract.createDocument(resolver, parent, mime, name))
                         document = created
                         requireNotNull(resolver.openOutputStream(created, "w"))
@@ -139,7 +136,10 @@ internal object MediaDownloads {
                         val publicFolder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "KYK TV")
                         check(publicFolder.isDirectory || publicFolder.mkdirs())
                         val publicFile = File(publicFolder, name)
-                        if (publicFile.isFile) return Uri.fromFile(publicFile)
+                        if (publicFile.isFile) {
+                            stage.file.delete()
+                            return Uri.fromFile(publicFile)
+                        }
                         val partial = File.createTempFile("video-", ".part", publicFolder)
                         temporary = partial
                         targetFile = publicFile
@@ -152,29 +152,25 @@ internal object MediaDownloads {
                     document = null
                     null
                 }
-                val output = sharedOutput ?: run {
-                    check(directory.isDirectory || directory.mkdirs())
-                    targetFile = internalFile
-                    temporary?.delete()
-                    if (internalFile.isFile) return Uri.fromFile(internalFile)
-                    File.createTempFile("video-", ".part", directory).also { temporary = it }.outputStream()
+                if (sharedOutput == null) {
+                    check(stage.file.renameTo(internalFile))
+                    complete = true
+                    return Uri.fromFile(internalFile)
                 }
-                var lastProgress = 0L
-                output.use { destination ->
-                    copyMediaResponse(client, request, response, write = { buffer, count ->
-                        try {
-                            destination.write(buffer, 0, count)
-                        } catch (error: java.io.IOException) {
-                            if (sharedOutput != null) throw SharedStorageWriteException(error)
-                            throw error
+                try {
+                    sharedOutput.use { destination ->
+                        stage.file.inputStream().use { source ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val count = source.read(buffer)
+                                if (count < 0) break
+                                destination.write(buffer, 0, count)
+                            }
                         }
-                    }, progress = { bytes, total ->
-                        val now = android.os.SystemClock.elapsedRealtime()
-                        if (now - lastProgress >= 250L) {
-                            updates.value = updates.value.copy(bytes = bytes, totalBytes = total)
-                            lastProgress = now
-                        }
-                    })
+                    }
+                } catch (error: java.io.IOException) {
+                    throw SharedStorageWriteException(error)
                 }
                 temporary?.let { if (!it.renameTo(targetFile)) throw DownloadProblem("Impossibile salvare il file nella cartella scelta.") }
                 if (Build.VERSION.SDK_INT >= 29) sharedFile?.let {
@@ -186,6 +182,7 @@ internal object MediaDownloads {
                     }
                 }
                 complete = true
+                stage.file.delete()
                 return document ?: sharedFile ?: Uri.fromFile(targetFile)
             }
         } finally {
@@ -212,7 +209,7 @@ private fun downloadError(error: Exception): String = when (error) {
 private class SharedStorageWriteException(cause: Exception) : Exception(cause)
 
 internal data class DownloadStatus(val running: Boolean = false, val completed: Int = 0, val failed: Int = 0, val total: Int = 0, val savedLocally: Int = 0,
-    val title: String? = null, val bytes: Long = 0L, val totalBytes: Long = -1L, val error: String? = null
+    val title: String? = null, val transfer: TransferProgress = TransferProgress(), val error: String? = null
 )
 
 private fun downloadFolder(context: Context): Uri? =
@@ -225,15 +222,14 @@ internal fun DownloadIndicator(status: DownloadStatus) {
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(androidx.compose.ui.unit.Dp(8f)),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
         ) {
-            if (status.totalBytes > 0) {
-                val progress = (status.bytes.toDouble() / status.totalBytes).toFloat().coerceIn(0f, 1f)
-                androidx.compose.material3.CircularProgressIndicator(progress = { progress })
-                Text("${(progress * 100).toInt()}% · ${status.completed + status.failed + 1}/${status.total}")
-            } else {
-                androidx.compose.material3.CircularProgressIndicator()
-                Text("Download in corso…")
+            val fraction = status.transfer.fraction
+            if (fraction == null) androidx.compose.material3.CircularProgressIndicator()
+            else androidx.compose.material3.CircularProgressIndicator(progress = { fraction })
+            androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                Text(transferLabel(status.transfer))
+                Text("${ui("File")} ${status.completed + status.failed + 1}/${status.total}")
+                status.title?.let { Text(it, maxLines = 1) }
             }
-            status.title?.let { Text(it, maxLines = 1) }
         }
     }
     status.error?.let { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
@@ -289,7 +285,7 @@ internal fun DownloadSettings(tv: Boolean) {
         Text("${status.completed} / ${status.total}")
         if (status.savedLocally > 0) Text("File nella memoria interna dell’app: ${status.savedLocally}")
         if (status.failed > 0) Text("Alcuni download non sono riusciti.")
-        if (status.running) Action("Annulla download", tv, MediaDownloads::cancel)
+        if (status.running) Action("Interrompi download", tv, MediaDownloads::cancel)
     }
 }
 

@@ -380,7 +380,7 @@ internal fun LibraryScreen(
             { position: Long ->
                 scope.launch { progressDao.save(SeriesProgress(prefs.accountKey, id, it.id, position, System.currentTimeMillis())) }
             }
-        }) { playback = null } }
+        }) }
         if (guideOpen) GuideDialog(tv, account, repository, visibleLive, variantsById, guideChannel, epgLimit, channelTextFilters) {
             guideOpen = false
         }
@@ -492,10 +492,6 @@ internal fun LibraryScreen(
                     available.orEmpty().mapNotNull { it.id })
             },
             retry = { catalogs.remove(settingsSection) },
-            close = {
-                if (page == SettingsPage.DISPLAY && displayChoice != null) displayChoice = null
-                else settings = if (page == SettingsPage.MENU) null else SettingsPage.MENU
-            },
             signOut = { confirmSignOut = true }
         )
         if (confirmSignOut) {
@@ -530,7 +526,6 @@ internal fun LibraryScreen(
             }
         }
         OfflineSeriesScreen(tv, available, offlineTitle, { offlineTitle = it },
-            close = { if (offlineTitle != null) offlineTitle = null else offlineSeries = false },
             play = { item ->
                 val progress = seriesHistory.firstOrNull { it.series == item.series && it.episode == item.episode }
                 playback = Playback(item.title, "series", item.episode, seriesId = item.series,
@@ -541,7 +536,7 @@ internal fun LibraryScreen(
 
     val movie = movieId?.let { id -> catalogs[CatalogSection.MOVIES]?.getOrNull()?.channels?.firstOrNull { it.id == id } }
     if (movie != null) {
-        MovieDetails(tv, account, movie, repository, logoLoader, close = { movieId = null },
+        MovieDetails(tv, account, movie, repository, logoLoader,
             download = { extension ->
                 queue(listOf(Playback(movie.name.orEmpty(), "movie", requireNotNull(movie.id), extension)))
             }) { extension ->
@@ -580,7 +575,7 @@ internal fun LibraryScreen(
         if (!showEpisodes) {
             SeriesInformation(tv, account, series, seasonResult, logoLoader,
                 retry = { seriesDetails.remove(requireNotNull(series.id)) },
-                close = { seriesId = null }, episodes = { showEpisodes = true },
+                episodes = { showEpisodes = true },
                 resume = episodeToResume?.let { episode -> { playEpisode(episode) } })
             return
         }
@@ -589,7 +584,6 @@ internal fun LibraryScreen(
                 tv, series.name.orEmpty(), seasonResult?.map { it.seasons }, returnEpisode,
                 onReturnFocus = { returnEpisode = null },
                 retry = { seriesDetails.remove(requireNotNull(series.id)) },
-                close = { showEpisodes = false },
                 download = { episodes ->
                     queue(episodes.mapNotNull { episode ->
                         episode.id?.let {
@@ -1145,7 +1139,6 @@ private fun LibrarySettings(
     showAll: () -> Unit,
     hideAll: () -> Unit,
     retry: () -> Unit,
-    close: () -> Unit,
     signOut: () -> Unit
 ) {
     val focus = remember { FocusRequester() }
@@ -1170,12 +1163,12 @@ private fun LibrarySettings(
             Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Action("Indietro", tv, close, Modifier.focusRequester(focus))
             Text(displayChoice?.label ?: page.label, style = MaterialTheme.typography.titleMedium)
         }
         CompositionLocalProvider(LocalSettingsAlignment provides true) {
         key(page, displayChoice) {
             LazyColumn(
+                modifier = Modifier.focusRequester(focus).focusGroup(),
                 state = settingsList,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1406,7 +1399,6 @@ private fun SeriesScreen(
     returnEpisode: Long?,
     onReturnFocus: () -> Unit,
     retry: () -> Unit,
-    close: () -> Unit,
     download: (List<Episode>) -> Unit,
     play: (Episode) -> Unit
 ) {
@@ -1418,7 +1410,6 @@ private fun SeriesScreen(
     ) {
         Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Action("Indietro", tv, close, Modifier.focusRequester(initial))
             Text(name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         val downloads by MediaDownloads.status.collectAsStateWithLifecycle()
@@ -1430,6 +1421,7 @@ private fun SeriesScreen(
             Text("Nessun episodio disponibile.")
         } else {
             LazyColumn(
+                modifier = Modifier.focusRequester(initial).focusGroup(),
                 contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 seasons.forEach { season ->
@@ -1457,24 +1449,23 @@ private fun SeriesScreen(
             }
         }
     }
-    LaunchedEffect(tv) { if (tv) initial.requestFocus() }
+    LaunchedEffect(tv, result) { if (tv && result?.getOrNull()?.isNotEmpty() == true && returnEpisode == null) initial.requestFocus() }
 }
 
 @Composable
 private fun OfflineSeriesScreen(
     tv: Boolean, available: List<OfflineEpisode>?, series: Long?, select: (Long) -> Unit,
-    close: () -> Unit, play: (OfflineEpisode) -> Unit
+    play: (OfflineEpisode) -> Unit
 ) {
     val focus = remember { FocusRequester() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Action("Indietro", tv, close, Modifier.focusRequester(focus))
         val episodes = available.orEmpty().filter { series == null || it.series == series }
         Text(episodes.firstOrNull()?.seriesTitle?.takeIf { series != null } ?: "Serie offline",
             style = MaterialTheme.typography.headlineSmall)
         when {
             available == null -> CircularProgressIndicator(Modifier.size(24.dp))
             episodes.isEmpty() -> Text("Nessun episodio disponibile offline.")
-            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            else -> LazyColumn(Modifier.focusRequester(focus).focusGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (series == null) {
                     items(episodes.distinctBy { it.series }, key = { it.series }) { item ->
                         Action(item.seriesTitle, tv, { select(item.series) }, Modifier.fillMaxWidth())
@@ -1485,7 +1476,7 @@ private fun OfflineSeriesScreen(
             }
         }
     }
-    LaunchedEffect(tv, series) { if (tv) focus.requestFocus() }
+    LaunchedEffect(tv, series, available) { if (tv && available.orEmpty().any { series == null || it.series == series }) focus.requestFocus() }
 }
 
 @Composable

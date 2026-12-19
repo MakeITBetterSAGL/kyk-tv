@@ -29,7 +29,7 @@ internal object AppUpdate {
     private const val maxApkBytes = 150L * 1024 * 1024
     private val client = OkHttpClient.Builder().followSslRedirects(false).build()
 
-    suspend fun download(context: Context, asset: ReleaseAsset, progress: (Float) -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun download(context: Context, asset: ReleaseAsset, progress: (TransferProgress) -> Unit) = withContext(Dispatchers.IO) {
         if (asset.size !in 1..maxApkBytes) throw UpdateFailure("Dimensione dell’aggiornamento non valida.")
         val target = apkFile(context)
         val directory = requireNotNull(target.parentFile)
@@ -42,7 +42,7 @@ internal object AppUpdate {
                 if (response.code != 200) throw UpdateFailure("GitHub ha risposto con errore HTTP ${response.code}.")
                 val body = requireNotNull(response.body)
                 var bytes = 0L
-                var lastUpdate = 0L
+                val meter = TransferMeter()
                 temp.outputStream().use { output ->
                     val source = body.byteStream()
                     val buffer = ByteArray(64 * 1024)
@@ -54,11 +54,7 @@ internal object AppUpdate {
                         if (bytes > asset.size) throw UpdateFailure("Dimensione dell’aggiornamento non valida.")
                         output.write(buffer, 0, count)
                         digest.update(buffer, 0, count)
-                        val now = android.os.SystemClock.elapsedRealtime()
-                        if (now - lastUpdate >= 250L) {
-                            progress((bytes.toDouble() / asset.size).toFloat())
-                            lastUpdate = now
-                        }
+                        meter.sample(bytes, asset.size)?.let(progress)
                     }
                 }
                 if (bytes != asset.size) throw UpdateFailure("Download dell’aggiornamento incompleto.")

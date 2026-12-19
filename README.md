@@ -48,6 +48,11 @@ Android checks the signing certificate when updating an installed app. If you pr
 - The remote focus uses a dark version of the theme accent with white text.
 - **Settings → About → Download from GitHub** downloads the latest stable signed APK in the app and opens Android’s installer. Android may ask you to authorize KYK TV as an installation source.
 
+## Changes in 1.2.2
+
+- Use the remote Back button or Android’s Back gesture to go back.
+- Media and update downloads show the size and transfer speed. Restart an interrupted video download from the same film or episode to resume it when the provider supports byte ranges.
+
 ## Build from source
 
 Install JDK 17 and Android SDK 35. Use the Gradle wrapper, or run the Windows equivalent with gradlew.bat.

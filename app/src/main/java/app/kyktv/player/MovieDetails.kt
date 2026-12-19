@@ -56,7 +56,7 @@ internal fun openExternal(context: Context, url: String): Boolean =
 @Composable
 internal fun MovieDetails(
     tv: Boolean, account: Account, item: Channel, repository: XtreamRepository, loader: ImageLoader,
-    close: () -> Unit, download: (String?) -> Unit, play: (String?) -> Unit
+    download: (String?) -> Unit, play: (String?) -> Unit
 ) {
     val context = LocalContext.current
     val focus = remember { FocusRequester() }
@@ -80,13 +80,12 @@ internal fun MovieDetails(
         Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Action("Indietro", tv, close, Modifier.focusRequester(focus))
         Text(item.name.orEmpty(), style = MaterialTheme.typography.headlineSmall)
         val poster = posterUrl(account.server, info?.poster ?: item.logo)
         if (poster != null) AsyncImage(poster.toString(), null, imageLoader = loader,
             modifier = Modifier.height(160.dp).width(110.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Action("Riproduci", tv, { play(details?.stream?.extension ?: item.extension) }, selected = true)
+            Action("Riproduci", tv, { play(details?.stream?.extension ?: item.extension) }, Modifier.focusRequester(focus), selected = true)
             Action("Scarica film", tv, { download(details?.stream?.extension ?: item.extension) })
             if (trailer != null) Action("Guarda trailer", tv, { browserUnavailable = !openExternal(context, trailer) })
         }
@@ -129,7 +128,7 @@ internal fun MediaDescription(info: MovieInfo?) {
 @Composable
 internal fun SeriesInformation(
     tv: Boolean, account: Account, item: Channel, result: Result<SeriesDetails>?, loader: ImageLoader,
-    retry: () -> Unit, close: () -> Unit, episodes: () -> Unit, resume: (() -> Unit)?
+    retry: () -> Unit, episodes: () -> Unit, resume: (() -> Unit)?
 ) {
     val context = LocalContext.current
     val focus = remember { FocusRequester() }
@@ -138,7 +137,6 @@ internal fun SeriesInformation(
     var browserUnavailable by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Action("Indietro", tv, close, Modifier.focusRequester(focus))
         Text(item.name.orEmpty(), style = MaterialTheme.typography.headlineSmall)
         posterUrl(account.server, info?.poster ?: item.logo)?.let {
             AsyncImage(it.toString(), null, imageLoader = loader, modifier = Modifier.height(160.dp).width(110.dp))
@@ -146,7 +144,7 @@ internal fun SeriesInformation(
         val trailer = trailerUrl(info?.trailer)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (resume != null) Action("Riprendi episodio", tv, resume)
-            Action("Episodi", tv, episodes, enabled = details?.seasons?.isNotEmpty() == true, selected = true)
+            Action("Episodi", tv, episodes, Modifier.focusRequester(focus), enabled = details?.seasons?.isNotEmpty() == true, selected = true)
             if (trailer != null) Action("Guarda trailer", tv, { browserUnavailable = !openExternal(context, trailer) })
         }
         val downloads by MediaDownloads.status.collectAsStateWithLifecycle()
@@ -156,7 +154,7 @@ internal fun SeriesInformation(
             result == null -> CircularProgressIndicator(Modifier.size(24.dp))
             result.isFailure -> {
                 Text("Impossibile caricare gli episodi.")
-                Action("Riprova", tv, retry)
+                Action("Riprova", tv, retry, Modifier.focusRequester(focus))
             }
             else -> {
                 MediaDescription(info)
