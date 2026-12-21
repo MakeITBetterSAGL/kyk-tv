@@ -94,6 +94,23 @@ internal fun LibraryScreen(
     tv: Boolean, window: Window, session: Session.Ready, appearance: AppearancePreferences,
     editProvider: () -> Unit, signOut: () -> Unit, filtersRevision: Int
 ) {
+    val context = LocalContext.current
+    val prefs = remember(context, session.account) { LibraryPreferences(context, session.account) }
+    var thinButtons by remember(prefs) { mutableStateOf(prefs.thinButtons) }
+    CompositionLocalProvider(LocalThinCatalogButtons provides thinButtons) {
+        LibraryContent(tv, window, session, appearance, editProvider, signOut, filtersRevision, prefs, thinButtons) {
+            thinButtons = !thinButtons
+            prefs.thinButtons = thinButtons
+        }
+    }
+}
+
+@Composable
+private fun LibraryContent(
+    tv: Boolean, window: Window, session: Session.Ready, appearance: AppearancePreferences,
+    editProvider: () -> Unit, signOut: () -> Unit, filtersRevision: Int, prefs: LibraryPreferences,
+    thinButtons: Boolean, toggleThin: () -> Unit
+) {
     val account = session.account
     val context = LocalContext.current
     val repository = remember { XtreamRepository() }
@@ -131,7 +148,6 @@ internal fun LibraryScreen(
         )
     }
     val liveCache = remember(context) { LiveCatalogCache(context.applicationContext) }
-    val prefs = remember(account) { LibraryPreferences(context, account) }
     val database = remember(context) { FavoritesDatabase.get(context) }
     val favoriteDao = database.favorites()
     val progressDao = database.seriesProgress()
@@ -166,7 +182,6 @@ internal fun LibraryScreen(
     var showLogos by remember(prefs) { mutableStateOf(prefs.showChannelLogos) }
     var channelTextFilters by remember(prefs, filtersRevision) { mutableStateOf(prefs.channelTextFilters) }
     var disabledFilters by remember(prefs, filtersRevision) { mutableStateOf(prefs.disabledChannelFilters) }
-    var thinButtons by remember(prefs) { mutableStateOf(prefs.thinButtons) }
     val columns = remember(prefs) { mutableStateMapOf(*CatalogSection.entries.map { it to prefs.columns(it) }.toTypedArray()) }
     var channelFilters by remember(prefs, filtersRevision) { mutableStateOf(prefs.channelFilters) }
     var epgEnabled by remember(prefs) { mutableStateOf(prefs.epgEnabled) }
@@ -188,6 +203,7 @@ internal fun LibraryScreen(
     LaunchedEffect(session.catalog) { catalogs[CatalogSection.LIVE] = Result.success(session.catalog) }
     val seriesDetails = remember(account) { mutableStateMapOf<Long, Result<SeriesDetails>>() }
     var section by rememberSaveable { mutableStateOf(CatalogSection.LIVE) }
+    var restoreSettingsButton by rememberSaveable { mutableStateOf(false) }
     var settings by remember(prefs) { mutableStateOf<SettingsPage?>(null) }
     var displayChoice by rememberSaveable { mutableStateOf<DisplayChoice?>(null) }
     var settingsSection by rememberSaveable { mutableStateOf(CatalogSection.LIVE) }
@@ -251,7 +267,7 @@ internal fun LibraryScreen(
         allGroups.values.flatMap { group -> group.variants.map { it.channel.id to group.variants } }.toMap()
     }
     val selectedCategory = if (activeSection == CatalogSection.LIVE && categoryLayout != CategoryLayout.ACCORDION) {
-        if (category == FAVORITES) FAVORITES
+        if (category == FAVORITES && liveItems.any { it.id in favorites }) FAVORITES
         else liveCatalog?.liveCategories()?.orderedBy(liveOrder)?.let { categories ->
             categories.firstOrNull { it.id == category && it.id !in hidden[activeSection].orEmpty() }?.id
                 ?: categories.firstOrNull { it.id !in hidden[activeSection].orEmpty() }?.id
@@ -261,6 +277,10 @@ internal fun LibraryScreen(
         liveCatalog?.let { catalog ->
             liveItems.filter { catalog.channelCategory(it) !in hidden[CatalogSection.LIVE].orEmpty() }
         }.orEmpty()
+    }
+    val hasVisibleFavorites = visibleLive.any { it.id in favorites }
+    LaunchedEffect(hasVisibleFavorites, category) {
+        if (!hasVisibleFavorites && category == FAVORITES) category = null
     }
     val groups = remember(liveCatalog, groupChannels, activeSection, selectedCategory, query.isBlank(), allGroups, visibleLive) {
         if (!groupChannels || activeSection != CatalogSection.LIVE) emptyMap()
@@ -346,7 +366,7 @@ internal fun LibraryScreen(
         when {
             playback != null -> playback = null
             settings == SettingsPage.DISPLAY && displayChoice != null -> displayChoice = null
-            settings == SettingsPage.MENU -> settings = null
+            settings == SettingsPage.MENU -> { restoreSettingsButton = true; settings = null }
             settings in channelSettings -> settings = SettingsPage.CHANNELS
             settings == SettingsPage.DOWNLOADS -> settings = SettingsPage.PLAYBACK
             settings != null -> settings = SettingsPage.MENU
@@ -434,7 +454,7 @@ internal fun LibraryScreen(
             toggleSubtitles = { showSubtitles = !showSubtitles; prefs.showSubtitles = showSubtitles },
             filters = if (page == SettingsPage.CHANNEL_TEXT) channelTextFilters else channelFilters,
             thinButtons = thinButtons,
-            toggleThin = { thinButtons = !thinButtons; prefs.thinButtons = thinButtons },
+            toggleThin = toggleThin,
             columns = columns,
             changeColumns = { catalog, count -> columns[catalog] = count; prefs.setColumns(catalog, count) },
             disabledFilters = disabledFilters,
@@ -622,7 +642,6 @@ internal fun LibraryScreen(
     savedLayout.SaveableStateProvider("catalog/${activeSection.name}") {
         CatalogScreen(
             columnCount = columns.getValue(activeSection),
-            thinButtons = thinButtons,
             tv = tv,
             section = activeSection,
             visibleSections = CatalogSection.entries.filter { enabled[it] == true },
@@ -675,6 +694,9 @@ internal fun LibraryScreen(
             },
             liveItems = liveItems,
             favorites = favorites,
+            showFavorites = hasVisibleFavorites,
+            restoreSettingsButton = restoreSettingsButton,
+            onSettingsFocusRestored = { restoreSettingsButton = false },
             logoLoader = logoLoader,
             providerUrl = account.server,
             toggleFavorite = { channel ->
@@ -717,7 +739,6 @@ internal fun LibraryScreen(
 private fun CatalogScreen(
     tv: Boolean,
     columnCount: Int,
-    thinButtons: Boolean,
     section: CatalogSection,
     visibleSections: List<CatalogSection>,
     onSection: (CatalogSection) -> Unit,
@@ -742,6 +763,9 @@ private fun CatalogScreen(
     hideCategory: (String) -> Unit,
     liveItems: List<Channel>,
     favorites: Set<Long>,
+    showFavorites: Boolean,
+    restoreSettingsButton: Boolean,
+    onSettingsFocusRestored: () -> Unit,
     logoLoader: ImageLoader,
     providerUrl: HttpUrl,
     toggleFavorite: (Channel) -> Unit,
@@ -759,6 +783,8 @@ private fun CatalogScreen(
     var pendingHeader by remember { mutableStateOf<String?>(null) }
     var pendingFirstChannel by remember { mutableStateOf(false) }
     val accordionState = rememberLazyGridState()
+    val gridState = key(category) { rememberLazyGridState() }
+    val settingsFocus = remember { FocusRequester() }
     var lastOpen by rememberSaveable { mutableStateOf<String?>(null) }
     val gutter = if (tv) 36.dp else 16.dp
     val catalog = result?.getOrNull()
@@ -767,12 +793,17 @@ private fun CatalogScreen(
     val categories = remember(catalog, hidden, live) {
         (if (live) catalog?.liveCategories() else catalog?.categories).orEmpty().filterNot { it.id in hidden }
     }
-    LaunchedEffect(accordion, category, lastOpen) {
+    val shortcut = when {
+        !live -> Category(ALL_CATEGORIES, "Tutte")
+        showFavorites -> Category(FAVORITES, "Preferiti")
+        else -> null
+    }
+    val headers = listOfNotNull(shortcut) + categories
+    LaunchedEffect(accordion, category, lastOpen, headers) {
         val previous = lastOpen
         if (accordion && category == null && previous != null) {
-            val index = if (previous == FAVORITES || previous == ALL_CATEGORIES) 0
-                else categories.indexOfFirst { it.id == previous } + 1
-            accordionState.scrollToItem(index)
+            val index = headers.indexOfFirst { it.id == previous }
+            if (index >= 0) accordionState.scrollToItem(index)
         }
     }
     val content = remember(catalog, liveItems, hidden, category, query, groups, favorites, live) {
@@ -801,6 +832,7 @@ private fun CatalogScreen(
             LiveTile(item, tv, showNumbers, channelTextFilters, showLogos, favorite, logoLoader, providerUrl, focus.then(extra),
                 { open(item, content) }, { toggleFavorite(item) })
         } else {
+            CompositionLocalProvider(LocalThinCatalogButtons provides false) {
             CompactAction(tv, { open(item, content) }, Modifier.fillMaxWidth().then(focus).then(extra), true, false, false) {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.widthIn(max = if (tv) 112.dp else 84.dp).aspectRatio(2f / 3f)) {
@@ -814,6 +846,7 @@ private fun CatalogScreen(
                     else Text(item.name.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
+            }
         }
         if (shouldRestore) LaunchedEffect(item.id) {
             withFrameNanos {}
@@ -821,12 +854,11 @@ private fun CatalogScreen(
             onReturnFocus()
         }
     }
-    CompositionLocalProvider(LocalThinCatalogButtons provides thinButtons) {
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val accordionBottomPadding = (maxHeight - 125.dp).coerceAtLeast(8.dp)
-        val categoryWidth = ((maxWidth - gutter * 2) * 0.36f).coerceAtMost(if (tv) 208.dp else 180.dp)
+        val categoryWidth = ((maxWidth - gutter * 2) * 0.39f).coerceAtMost(if (tv) 232.dp else 196.dp)
         Column(Modifier.fillMaxSize().padding(horizontal = gutter), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            SectionHeader(tv, section, visibleSections, initial, onSection, toggleSearch, settings)
+            SectionHeader(tv, section, visibleSections, initial, onSection, toggleSearch, settings, settingsFocus)
             if (section == CatalogSection.SERIES) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Action("Serie recenti", tv, toggleRecent, selected = recentSeries)
@@ -855,7 +887,7 @@ private fun CatalogScreen(
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    item {
+                    if (shortcut != null) item {
                         CategoryShortcut(tv, live, category, Modifier, onCategory)
                     }
                     items(categories, key = { requireNotNull(it.id) }) { item ->
@@ -867,11 +899,9 @@ private fun CatalogScreen(
             }
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!recentSeries && categoryLayout == CategoryLayout.LEFT) {
-                    VerticalCategories(tv, live, categories, category, categoryWidth, onCategory, hideCategory)
+                    VerticalCategories(tv, live, shortcut != null, categories, category, categoryWidth, onCategory, hideCategory)
                 }
                 if (accordion) {
-                    val shortcut = if (live) Category(FAVORITES, "Preferiti") else Category(ALL_CATEGORIES, "Tutte")
-                    val headers = listOf(shortcut) + categories
                     LazyVerticalGrid(
                         GridCells.Fixed(columnCount),
                         Modifier.weight(1f), state = accordionState,
@@ -948,7 +978,7 @@ private fun CatalogScreen(
                     key(category) {
                         LazyVerticalGrid(
                             GridCells.Fixed(columnCount),
-                            Modifier.weight(1f),
+                            Modifier.weight(1f), state = gridState,
                             contentPadding = PaddingValues(8.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -958,15 +988,32 @@ private fun CatalogScreen(
                     }
                 }
                 if (!recentSeries && categoryLayout == CategoryLayout.RIGHT) {
-                    VerticalCategories(tv, live, categories, category, categoryWidth, onCategory, hideCategory)
+                    VerticalCategories(tv, live, shortcut != null, categories, category, categoryWidth, onCategory, hideCategory)
                 }
             }
         }
     }
-    }
     LaunchedEffect(tv, searching) {
-        if (searching && returnItem == null) searchFocus.requestFocus()
-        else if (tv) initial.requestFocus()
+        if (returnItem == null && !restoreSettingsButton) {
+            if (searching) searchFocus.requestFocus() else if (tv) initial.requestFocus()
+        }
+    }
+    LaunchedEffect(tv, restoreSettingsButton, returnItem, content, accordion) {
+        if (tv && restoreSettingsButton) {
+            settingsFocus.requestFocus()
+            onSettingsFocusRestored()
+            return@LaunchedEffect
+        }
+        val index = content.indexOfFirst { it.id == returnItem }
+        if (tv && index >= 0) {
+            if (accordion) {
+                val header = headers.indexOfFirst { it.id == category }
+                if (header >= 0) accordionState.scrollToItem(header + 1 + index)
+            } else gridState.scrollToItem(index)
+        } else if (tv && returnItem != null && catalog != null) {
+            initial.requestFocus()
+            onReturnFocus()
+        }
     }
 }
 
@@ -986,14 +1033,14 @@ private fun CategoryShortcut(
 
 @Composable
 private fun VerticalCategories(
-    tv: Boolean, live: Boolean, categories: List<Category>, category: String?,
+    tv: Boolean, live: Boolean, showShortcut: Boolean, categories: List<Category>, category: String?,
     width: androidx.compose.ui.unit.Dp, select: (String?) -> Unit, hide: (String) -> Unit
 ) {
     LazyColumn(
         Modifier.width(width).fillMaxHeight().focusGroup(),
         contentPadding = PaddingValues(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        item { CategoryShortcut(tv, live, category, Modifier.fillMaxWidth(), select) }
+        if (showShortcut) item { CategoryShortcut(tv, live, category, Modifier.fillMaxWidth(), select) }
         items(categories, key = { requireNotNull(it.id) }) { item ->
             HideableCategory(tv, item, item.id == category, Modifier.fillMaxWidth(), hide) { select(item.id) }
         }
@@ -1093,7 +1140,7 @@ private fun SectionHeader(
     focus: FocusRequester,
     select: (CatalogSection) -> Unit,
     search: () -> Unit,
-    settings: () -> Unit
+    settings: () -> Unit, settingsFocus: FocusRequester
 ) {
     Row(
         Modifier.fillMaxWidth().padding(top = 6.dp).focusGroup(),
@@ -1110,7 +1157,7 @@ private fun SectionHeader(
             }
         }
         SearchAction(tv, search)
-        SettingsAction(tv, settings)
+        SettingsAction(tv, settings, Modifier.focusRequester(settingsFocus))
     }
 }
 
@@ -1177,7 +1224,20 @@ private fun LibrarySettings(
     signOut: () -> Unit
 ) {
     val focus = remember { FocusRequester() }
-    var lastPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    var lastMenuPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    var lastChannelPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    var lastDisplayChoice by rememberSaveable { mutableStateOf<DisplayChoice?>(null) }
+    var returnFromDownloads by rememberSaveable { mutableStateOf(false) }
+    val menuPages = listOf(SettingsPage.DISPLAY, SettingsPage.CATALOGS, SettingsPage.CHANNELS, SettingsPage.PROVIDER,
+        SettingsPage.EPG, SettingsPage.PLAYBACK, SettingsPage.LANGUAGE, SettingsPage.STARTUP, SettingsPage.ABOUT)
+    val restoreIndex = when (page) {
+        SettingsPage.MENU -> menuPages.indexOf(lastMenuPage)
+        SettingsPage.CHANNELS -> channelSettings.indexOf(lastChannelPage)
+        SettingsPage.DISPLAY -> if (displayChoice == null) lastDisplayChoice?.ordinal?.plus(2) ?: -1 else -1
+        SettingsPage.PLAYBACK -> if (returnFromDownloads) 0 else -1
+        else -> -1
+    }
+    val restoreFocus = remember { FocusRequester() }
     val transfer = LocalTransfer.current
     var filterInput by rememberSaveable(page) { mutableStateOf("") }
     var editingFilter by rememberSaveable(page) { mutableStateOf<String?>(null) }
@@ -1209,9 +1269,11 @@ private fun LibrarySettings(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 when (page) {
-                    SettingsPage.MENU, SettingsPage.CHANNELS -> items(if (page == SettingsPage.CHANNELS) channelSettings else listOf(SettingsPage.DISPLAY, SettingsPage.CATALOGS, SettingsPage.CHANNELS, SettingsPage.PROVIDER, SettingsPage.EPG, SettingsPage.PLAYBACK, SettingsPage.LANGUAGE, SettingsPage.STARTUP, SettingsPage.ABOUT)) { target ->
-                        CategoryAction(tv, target.label, lastPage == target, Modifier.fillMaxWidth()) {
-                            lastPage = target
+                    SettingsPage.MENU, SettingsPage.CHANNELS -> items(if (page == SettingsPage.CHANNELS) channelSettings else menuPages) { target ->
+                        val previous = if (page == SettingsPage.CHANNELS) lastChannelPage else lastMenuPage
+                        val row = if (target == previous) Modifier.focusRequester(restoreFocus) else Modifier
+                        CategoryAction(tv, target.label, target == previous, row.fillMaxWidth()) {
+                            if (page == SettingsPage.CHANNELS) lastChannelPage = target else lastMenuPage = target
                             navigate(target)
                         }
                     }
@@ -1262,10 +1324,13 @@ private fun LibrarySettings(
                         }
                     }
                     SettingsPage.DISPLAY -> {
-                        if (displayChoice == null) item { ToggleSetting(tv, "Pulsanti più bassi", thinButtons, toggleThin) }
+                        if (displayChoice == null) item { ToggleSetting(tv, "Pulsanti fini", thinButtons, toggleThin) }
+                        if (displayChoice == null) item { ToggleSetting(tv, "Mostra numero canale", showNumbers, onToggleNumbers) }
                         if (displayChoice == null) DisplayChoice.entries.forEach { choice ->
                             item(key = "display/${choice.name}") {
-                                CategoryAction(tv, choice.label, false, Modifier.fillMaxWidth()) {
+                                val row = if (choice == lastDisplayChoice) Modifier.focusRequester(restoreFocus) else Modifier
+                                CategoryAction(tv, choice.label, false, row.fillMaxWidth()) {
+                                    lastDisplayChoice = choice
                                     selectDisplay(choice)
                                 }
                             }
@@ -1286,7 +1351,6 @@ private fun LibrarySettings(
                                 DisplayChoice.FONT -> displayOptions(InterfaceFont.entries, appearance.font, tv, { it.label }) { appearance.font = it }
                                 DisplayChoice.LOGOS -> item { ToggleSetting(tv, "Mostra loghi dei canali", showLogos, toggleLogos) }
                         }
-                        if (displayChoice == null) item { ToggleSetting(tv, "Mostra numero canale", showNumbers, onToggleNumbers) }
                     }
                     SettingsPage.LANGUAGE -> items(UiLanguage.displayOrder) { option ->
                         CategoryAction(tv, option.label, option == appearance.language, Modifier.fillMaxWidth(),
@@ -1321,7 +1385,8 @@ private fun LibrarySettings(
                         item { Action("Rimuovi provider", tv, signOut, Modifier.fillMaxWidth()) }
                     }
                     SettingsPage.PLAYBACK -> {
-                        item { Action("Download", tv, { navigate(SettingsPage.DOWNLOADS) }, Modifier.fillMaxWidth()) }
+                        item { Action("Download", tv, { returnFromDownloads = true; navigate(SettingsPage.DOWNLOADS) },
+                            Modifier.fillMaxWidth().then(if (returnFromDownloads) Modifier.focusRequester(restoreFocus) else Modifier)) }
                         item { ToggleSetting(tv, "Mostra sottotitoli", showSubtitles, toggleSubtitles) }
                         item { ToggleSetting(tv, "Raggruppa qualità dello stesso canale", grouped, toggleGrouping) }
                         item { Text("Qualità predefinita della diretta", style = MaterialTheme.typography.titleSmall) }
@@ -1386,11 +1451,11 @@ private fun LibrarySettings(
                                 if (page == SettingsPage.FILTERS) {
                                     ToggleSetting(tv, pattern, pattern !in disabledFilters, Modifier.weight(2f)) { toggleFilter(pattern) }
                                 } else androidx.compose.material3.Text(pattern, Modifier.weight(1f), maxLines = 2)
-                                Action("Modifica filtro", tv, { editingFilter = pattern; filterInput = pattern }, Modifier.weight(1f))
-                                Action("Rimuovi filtro", tv, {
+                                FilterIconAction(tv, R.drawable.ic_edit_filter, "Modifica filtro") { editingFilter = pattern; filterInput = pattern }
+                                FilterIconAction(tv, R.drawable.ic_delete_download, "Rimuovi filtro") {
                                     if (editingFilter == pattern) { editingFilter = null; filterInput = "" }
                                     changeFilters(filters - pattern, null)
-                                }, Modifier.weight(1f))
+                                }
                             }
                         }
                     }
@@ -1399,7 +1464,22 @@ private fun LibrarySettings(
         }
     }
     }
-    LaunchedEffect(tv, page, displayChoice) { if (tv) focus.requestFocus() }
+    LaunchedEffect(tv, page, displayChoice) {
+        if (!tv) return@LaunchedEffect
+        if (restoreIndex >= 0) {
+            settingsList.scrollToItem(restoreIndex)
+            withFrameNanos {}
+            restoreFocus.requestFocus()
+        } else focus.requestFocus()
+    }
+}
+
+@Composable
+private fun FilterIconAction(tv: Boolean, drawable: Int, label: String, click: () -> Unit) {
+    CompactAction(tv, click, Modifier.width(44.dp), true, false, false, icon = true) {
+        Icon(androidx.compose.ui.res.painterResource(drawable), ui(label), Modifier.size(18.dp),
+            tint = if (tv) androidx.tv.material3.LocalContentColor.current else LocalContentColor.current)
+    }
 }
 
 private fun <T> LazyListScope.displayOptions(
@@ -1426,7 +1506,7 @@ private fun ReorderArrow(tv: Boolean, up: Boolean, enabled: Boolean, move: () ->
 
 @Composable
 private fun ToggleSetting(tv: Boolean, label: String, checked: Boolean, modifier: Modifier, toggle: () -> Unit) {
-    CompactAction(tv, toggle, modifier.heightIn(min = 48.dp).semantics {
+    CompactAction(tv, toggle, modifier.heightIn(min = if (LocalThinCatalogButtons.current) 34.dp else 48.dp).semantics {
         role = Role.Switch
         toggleableState = ToggleableState(checked)
     }, true, false, false) {
@@ -1452,6 +1532,7 @@ private fun SeriesScreen(
 ) {
     val initial = remember { FocusRequester() }
     val restore = remember { FocusRequester() }
+    val episodeList = androidx.compose.foundation.lazy.rememberLazyListState()
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = if (tv) 36.dp else 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1470,6 +1551,7 @@ private fun SeriesScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.focusRequester(initial).focusGroup(),
+                state = episodeList,
                 contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 seasons.forEach { season ->
@@ -1483,7 +1565,7 @@ private fun SeriesScreen(
                         val shouldRestore = tv && item.id == returnEpisode
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Action(item.label(), tv, { play(item) },
-                                Modifier.weight(1f).heightIn(min = 54.dp)
+                                Modifier.weight(1f).heightIn(min = if (LocalThinCatalogButtons.current) 38.dp else 54.dp)
                                     .then(if (shouldRestore) Modifier.focusRequester(restore) else Modifier))
                             CompactAction(tv, { download(listOf(item)) }, Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
                                 enabled = true, selected = false, category = false, icon = true) {
@@ -1499,6 +1581,14 @@ private fun SeriesScreen(
                 }
             }
         }
+    }
+    LaunchedEffect(tv, result, returnEpisode) {
+        val seasons = result?.getOrNull().orEmpty()
+        if (!tv || seasons.isEmpty()) return@LaunchedEffect
+        if (returnEpisode == null) return@LaunchedEffect
+        val rows = seasons.flatMap { season -> listOf<Long?>(null) + season.episodes.map { it.id } }
+        val index = rows.indexOf(returnEpisode)
+        if (index >= 0) episodeList.scrollToItem(index)
     }
     LaunchedEffect(tv, result) { if (tv && result?.getOrNull()?.isNotEmpty() == true && returnEpisode == null) initial.requestFocus() }
 }

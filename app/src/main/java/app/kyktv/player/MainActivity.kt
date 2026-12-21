@@ -219,8 +219,8 @@ internal fun Action(
 }
 
 @Composable
-internal fun SettingsAction(tv: Boolean, onClick: () -> Unit) {
-    HeaderIcon(tv, Icons.Default.Settings, "Impostazioni", onClick)
+internal fun SettingsAction(tv: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    HeaderIcon(tv, Icons.Default.Settings, "Impostazioni", onClick, modifier)
 }
 
 @Composable
@@ -229,8 +229,8 @@ internal fun SearchAction(tv: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun HeaderIcon(tv: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    CompactAction(tv, onClick, Modifier, true, false, false, icon = true) {
+private fun HeaderIcon(tv: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    CompactAction(tv, onClick, modifier, true, false, false, icon = true) {
         Icon(
             icon, contentDescription = ui(label), modifier = Modifier.size(19.dp),
             tint = if (tv) TvContentColor.current else LocalContentColor.current
@@ -256,7 +256,7 @@ internal fun CompactAction(
         category -> colors.onSecondaryContainer
         else -> colors.onSurface
     }
-    val padding = PaddingValues(horizontal = if (icon) 10.dp else 13.dp, vertical = if (thin || (category && LocalThinCatalogButtons.current)) 2.dp else 6.dp)
+    val padding = PaddingValues(horizontal = if (icon) 10.dp else 13.dp, vertical = if (thin || LocalThinCatalogButtons.current) 2.dp else 6.dp)
     if (tv) {
         var focused by remember { mutableStateOf(false) }
         TvButton(onClick = onClick, onLongClick = onLongClick, modifier = modifier.onFocusChanged { focused = it.isFocused }, enabled = enabled,
