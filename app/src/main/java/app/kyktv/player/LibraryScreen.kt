@@ -857,7 +857,7 @@ private fun CatalogScreen(
     }
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val accordionBottomPadding = (maxHeight - 125.dp).coerceAtLeast(8.dp)
-        val categoryWidth = ((maxWidth - gutter * 2) * 0.39f).coerceAtMost(if (tv) 232.dp else 196.dp)
+        val categoryWidth = ((maxWidth - gutter * 2) * 0.43f).coerceAtMost(if (tv) 260.dp else 216.dp)
         Column(Modifier.fillMaxSize().padding(horizontal = gutter), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SectionHeader(tv, section, visibleSections, initial, onSection, toggleSearch, settings, settingsFocus)
             if (section == CatalogSection.SERIES) {
@@ -1075,7 +1075,7 @@ private fun LiveTile(
             ?.takeIf { (!providerUrl.isHttps || it.isHttps) && it.username.isEmpty() && it.password.isEmpty() }
     }
     val thin = LocalThinCatalogButtons.current
-    CompactAction(tv, play, Modifier.fillMaxWidth().heightIn(min = if (thin) 33.dp else if (tv) 48.dp else 46.dp)
+    CompactAction(tv, play, Modifier.fillMaxWidth().heightIn(min = if (thin) 28.dp else if (tv) 48.dp else 46.dp)
         .then(focus).then(remotePress),
         true, false, false, onLongClick = { menu = true }, thin = thin) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1508,7 +1508,7 @@ private fun ReorderArrow(tv: Boolean, up: Boolean, enabled: Boolean, move: () ->
 
 @Composable
 private fun ToggleSetting(tv: Boolean, label: String, checked: Boolean, modifier: Modifier, toggle: () -> Unit) {
-    CompactAction(tv, toggle, modifier.heightIn(min = if (LocalThinCatalogButtons.current) 34.dp else 48.dp).semantics {
+    CompactAction(tv, toggle, modifier.heightIn(min = if (LocalThinCatalogButtons.current) 30.dp else 48.dp).semantics {
         role = Role.Switch
         toggleableState = ToggleableState(checked)
     }, true, false, false) {
@@ -1567,7 +1567,7 @@ private fun SeriesScreen(
                         val shouldRestore = tv && item.id == returnEpisode
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Action(item.label(), tv, { play(item) },
-                                Modifier.weight(1f).heightIn(min = if (LocalThinCatalogButtons.current) 38.dp else 54.dp)
+                                Modifier.weight(1f).heightIn(min = if (LocalThinCatalogButtons.current) 34.dp else 54.dp)
                                     .then(if (shouldRestore) Modifier.focusRequester(restore) else Modifier))
                             CompactAction(tv, { download(listOf(item)) }, Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
                                 enabled = true, selected = false, category = false, icon = true) {

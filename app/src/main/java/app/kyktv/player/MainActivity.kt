@@ -256,7 +256,7 @@ internal fun CompactAction(
         category -> colors.onSecondaryContainer
         else -> colors.onSurface
     }
-    val padding = PaddingValues(horizontal = if (icon) 10.dp else 13.dp, vertical = if (thin || LocalThinCatalogButtons.current) 2.dp else 6.dp)
+    val padding = PaddingValues(horizontal = if (icon) 10.dp else 13.dp, vertical = if (thin || LocalThinCatalogButtons.current) 0.dp else 6.dp)
     if (tv) {
         var focused by remember { mutableStateOf(false) }
         TvButton(onClick = onClick, onLongClick = onLongClick, modifier = modifier.onFocusChanged { focused = it.isFocused }, enabled = enabled,
