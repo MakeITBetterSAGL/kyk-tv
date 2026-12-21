@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -117,7 +116,7 @@ internal fun PairingDialog(
                         message = null
                         scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false))
                     }, enabled = !sending)
-                    OutlinedTextField(manualCode, { manualCode = it.take(120) }, label = { Text("Codice di collegamento") },
+                    RemoteTextField(tv, manualCode, { manualCode = it.take(120) }, label = { Text("Codice di collegamento") },
                         singleLine = true)
                     Action("Collega", tv, { useCode(manualCode) }, enabled = manualCode.isNotBlank() && !sending)
                 } else if (page == TransferPage.SEND) {
@@ -127,14 +126,14 @@ internal fun PairingDialog(
                             scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false))
                         })
                         if (!hasCamera || tv) {
-                            OutlinedTextField(manualCode, { manualCode = it.take(120) }, label = { Text("Codice di collegamento") },
+                            RemoteTextField(tv, manualCode, { manualCode = it.take(120) }, label = { Text("Codice di collegamento") },
                                 singleLine = true)
                             Action("Collega", tv, { useCode(manualCode) }, enabled = manualCode.isNotBlank())
                         }
                     } else if (address?.mode == PairingMode.PROVIDER) {
-                        OutlinedTextField(server, { server = it }, label = { Text("Indirizzo del provider") }, singleLine = true)
-                        OutlinedTextField(user, { user = it }, label = { Text("Nome utente") }, singleLine = true)
-                        OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true,
+                        RemoteTextField(tv, server, { server = it }, label = { Text("Indirizzo del provider") }, singleLine = true)
+                        RemoteTextField(tv, user, { user = it }, label = { Text("Nome utente") }, singleLine = true)
+                        RemoteTextField(tv, password, { password = it }, label = { Text("Password") }, singleLine = true,
                             visualTransformation = PasswordVisualTransformation())
                     } else {
                         Text(if (account == null) "Accedi sul telefono per inviare le impostazioni."

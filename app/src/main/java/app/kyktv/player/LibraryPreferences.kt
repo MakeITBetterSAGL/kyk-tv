@@ -160,8 +160,23 @@ internal class LibraryPreferences(context: Context, account: Account) {
         get() = preferences.getBoolean("$accountKey/channel_logos", true)
         set(value) { preferences.edit().putBoolean("$accountKey/channel_logos", value).apply() }
 
+    var thinButtons: Boolean
+        get() = preferences.getBoolean("$accountKey/thin_buttons", false)
+        set(value) { preferences.edit().putBoolean("$accountKey/thin_buttons", value).apply() }
+
+    fun columns(section: CatalogSection): Int = preferences.getInt("$accountKey/columns/${section.name}", 3).coerceIn(1, 6)
+
+    fun setColumns(section: CatalogSection, count: Int) {
+        preferences.edit().putInt("$accountKey/columns/${section.name}", count.coerceIn(1, 6)).apply()
+    }
+
+    var disabledChannelFilters: Set<String>
+        get() = preferences.getStringSet("$accountKey/disabled_channel_filters", emptySet()).orEmpty().toSet()
+        set(value) { preferences.edit().putStringSet("$accountKey/disabled_channel_filters", value).apply() }
+
     fun exportChannelFilters() = org.json.JSONObject()
         .put("hide", org.json.JSONArray(channelFilters.sorted()))
+        .put("disabled", org.json.JSONArray(disabledChannelFilters.sorted()))
         .put("strip", org.json.JSONArray(channelTextFilters.sorted()))
 
     fun importChannelFilters(payload: org.json.JSONObject) {
@@ -175,13 +190,20 @@ internal class LibraryPreferences(context: Context, account: Account) {
         }
         val hidden = rules("hide")
         val stripped = rules("strip")
+        val disabled = if (payload.has("disabled")) rules("disabled").intersect(hidden) else emptySet()
         preferences.edit().putStringSet("$accountKey/channel_filters", hidden)
-            .putStringSet("$accountKey/channel_text_filters", stripped).apply()
+            .putStringSet("$accountKey/channel_text_filters", stripped)
+            .putStringSet("$accountKey/disabled_channel_filters", disabled).apply()
     }
 
     var channelTextFilters: Set<String>
         get() = preferences.getStringSet("$accountKey/channel_text_filters", emptySet()).orEmpty().toSet()
         set(value) { preferences.edit().putStringSet("$accountKey/channel_text_filters", value).apply() }
+
+    fun saveChannelFilterRules(rules: Set<String>, disabled: Set<String>) {
+        preferences.edit().putStringSet("$accountKey/channel_filters", rules)
+            .putStringSet("$accountKey/disabled_channel_filters", disabled).apply()
+    }
 
     var channelFilters: Set<String>
         get() = preferences.getStringSet("$accountKey/channel_filters", emptySet()).orEmpty().toSet()

@@ -150,13 +150,14 @@ internal fun importSettings(context: Context, account: Account, payload: JSONObj
     val prefix = LibraryPreferences(context, account).accountKey + "/"
     val appearance = setOf("theme", "color", "size", "text_size", "language", "font")
     val libraryStrings = setOf("layout", "refresh", "quality", "category_pin", "live_category_order")
-    val librarySets = CatalogSection.entries.map { it.name }.toSet() + setOf("channel_filters", "channel_text_filters") + CatalogSection.entries.map { "locked/${it.name}" }
+    val librarySets = CatalogSection.entries.map { it.name }.toSet() + setOf("channel_filters", "channel_text_filters", "disabled_channel_filters") + CatalogSection.entries.map { "locked/${it.name}" }
+    val columnKeys = CatalogSection.entries.map { "columns/${it.name}" }.toSet()
     val libraryFlags = CatalogSection.entries.map { "${it.name}/enabled" }.toSet() +
-        setOf("channel_numbers", "channel_logos", "epg_enabled", "group_channels", "subtitles")
+        setOf("channel_numbers", "channel_logos", "epg_enabled", "group_channels", "subtitles", "thin_buttons")
     for ((name, base) in listOf("appearance" to "", "library" to prefix)) {
         val values = payload.optJSONObject(name) ?: continue
         val editor = context.getSharedPreferences(name, Context.MODE_PRIVATE).edit()
-        val keys = if (name == "appearance") appearance + "launch_on_boot" else libraryStrings + librarySets + libraryFlags + "epg_limit"
+        val keys = if (name == "appearance") appearance + "launch_on_boot" else libraryStrings + librarySets + libraryFlags + columnKeys + "epg_limit"
         keys.forEach { editor.remove(base + it) }
         for (key in values.keys()) {
             val target = base + key
@@ -167,6 +168,7 @@ internal fun importSettings(context: Context, account: Account, payload: JSONObj
                 name != "library" -> Unit
                 key in libraryStrings && option is String && (key != "category_pin" || CategoryPin.valid(option)) -> editor.putString(target, option)
                 key in libraryFlags && option is Boolean -> editor.putBoolean(target, option)
+                key in columnKeys && option is Int && option in 1..6 -> editor.putInt(target, option)
                 key == "epg_limit" && option is Int && option in listOf(4, 8, 16) -> editor.putInt(target, option)
                 key in librarySets && option is JSONArray ->
                     editor.putStringSet(target, List(option.length()) { option.optString(it) }.toSet())

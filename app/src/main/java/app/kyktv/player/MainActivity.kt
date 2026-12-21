@@ -196,6 +196,8 @@ private fun interfaceTypography(font: InterfaceFont): Typography {
     )
 }
 
+internal val LocalThinCatalogButtons = staticCompositionLocalOf { false }
+
 internal val LocalSettingsAlignment = staticCompositionLocalOf { false }
 
 @Composable
@@ -240,7 +242,7 @@ private fun HeaderIcon(tv: Boolean, icon: androidx.compose.ui.graphics.vector.Im
 @OptIn(ExperimentalFoundationApi::class)
 internal fun CompactAction(
     tv: Boolean, onClick: () -> Unit, modifier: Modifier, enabled: Boolean, selected: Boolean,
-    category: Boolean, icon: Boolean = false, onLongClick: (() -> Unit)? = null, content: @Composable () -> Unit
+    category: Boolean, icon: Boolean = false, onLongClick: (() -> Unit)? = null, thin: Boolean = false, content: @Composable () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(7.dp)
@@ -254,7 +256,7 @@ internal fun CompactAction(
         category -> colors.onSecondaryContainer
         else -> colors.onSurface
     }
-    val padding = PaddingValues(horizontal = if (icon) 10.dp else 13.dp, vertical = 6.dp)
+    val padding = PaddingValues(horizontal = if (icon) 10.dp else 13.dp, vertical = if (thin || (category && LocalThinCatalogButtons.current)) 2.dp else 6.dp)
     if (tv) {
         var focused by remember { mutableStateOf(false) }
         TvButton(onClick = onClick, onLongClick = onLongClick, modifier = modifier.onFocusChanged { focused = it.isFocused }, enabled = enabled,
@@ -312,7 +314,7 @@ private fun LoginScreen(
             Text("KYK TV", style = MaterialTheme.typography.displaySmall)
             Text(if (existing == null) "Accedi al tuo account Xtream" else "Modifica provider Xtream",
                 style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
+            RemoteTextField(tv,
                 server, { server = it }, Modifier.fillMaxWidth().focusRequester(initialFocus),
                 enabled = !session.busy, singleLine = true, label = { Text("Indirizzo del provider") },
                 placeholder = { Text("https:// oppure http://") },
@@ -325,11 +327,11 @@ private fun LoginScreen(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
-            OutlinedTextField(
+            RemoteTextField(tv,
                 username, { username = it }, Modifier.fillMaxWidth(),
                 enabled = !session.busy, singleLine = true, label = { Text("Nome utente") }
             )
-            OutlinedTextField(
+            RemoteTextField(tv,
                 password, { password = it }, Modifier.fillMaxWidth(),
                 enabled = !session.busy, singleLine = true, label = { Text("Password") },
                 visualTransformation = PasswordVisualTransformation(),

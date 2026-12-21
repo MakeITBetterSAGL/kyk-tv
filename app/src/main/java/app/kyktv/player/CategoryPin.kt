@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -73,8 +72,8 @@ internal fun PinDialog(tv: Boolean, protection: CategoryPin, create: Boolean, cl
         title = { Text(if (create) "Imposta PIN" else "Inserisci PIN") },
         text = {
             Column {
-                PinField(pin, "PIN") { pin = it; error = false }
-                if (create) PinField(repeat, "Conferma PIN") { repeat = it; error = false }
+                PinField(tv, pin, "PIN") { pin = it; error = false }
+                if (create) PinField(tv, repeat, "Conferma PIN") { repeat = it; error = false }
                 if (error) Text(if (create) "I PIN non coincidono." else "PIN errato.")
             }
         },
@@ -98,8 +97,8 @@ internal fun PinDialog(tv: Boolean, protection: CategoryPin, create: Boolean, cl
 }
 
 @Composable
-private fun PinField(value: String, label: String, change: (String) -> Unit) {
-    OutlinedTextField(value, { change(it.filter { digit -> digit in '0'..'9' }.take(8)) },
+private fun PinField(tv: Boolean, value: String, label: String, change: (String) -> Unit) {
+    RemoteTextField(tv, value, { change(it.filter { digit -> digit in '0'..'9' }.take(8)) },
         label = { Text(label) }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
 }

@@ -8,7 +8,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -65,7 +64,7 @@ internal fun GuideDialog(
                 val response = result
                 when {
                     selected == null -> {
-                        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+                        RemoteTextField(tv, query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
                             label = { Text("Cerca un canale") })
                         val filtered = remember(channels, query) {
                             channels.filter { it.name.orEmpty().contains(query.trim(), ignoreCase = true) }
