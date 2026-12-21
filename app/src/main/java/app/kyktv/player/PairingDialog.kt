@@ -21,7 +21,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-internal enum class TransferPage { RECEIVE_PROVIDER, RECEIVE_SETTINGS, SEND, OFFER_SETTINGS, SCAN_SETTINGS, OFFER_FILTERS, SCAN_FILTERS }
+internal enum class TransferPage { RECEIVE_PROVIDER, RECEIVE_SETTINGS, SEND, OFFER_SETTINGS, SCAN_SETTINGS, LINK_FILTERS }
 internal val LocalTransfer = staticCompositionLocalOf<(TransferPage) -> Unit> { {} }
 
 @Composable
@@ -29,6 +29,10 @@ internal fun PairingDialog(
     page: TransferPage, tv: Boolean, account: Account?, close: () -> Unit,
     apply: (PairingMode, JSONObject) -> Unit
 ) {
+    if (page == TransferPage.LINK_FILTERS && account != null) {
+        FilterLinkDialog(tv, account, close) { apply(PairingMode.FILTERS_OFFER, it) }
+        return
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val hasCamera = context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)
@@ -41,15 +45,13 @@ internal fun PairingDialog(
     var user by remember { mutableStateOf(account?.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
-    val filterTransfer = page == TransferPage.OFFER_FILTERS || page == TransferPage.SCAN_FILTERS
-    val offerMode = if (filterTransfer) PairingMode.FILTERS_OFFER else PairingMode.SETTINGS_OFFER
-    val scanningSettings = page == TransferPage.SCAN_SETTINGS || page == TransferPage.SCAN_FILTERS
-    val offering = page == TransferPage.OFFER_SETTINGS || page == TransferPage.OFFER_FILTERS
+    val scanningSettings = page == TransferPage.SCAN_SETTINGS
+    val offering = page == TransferPage.OFFER_SETTINGS
     var manualCode by remember { mutableStateOf("") }
     fun useCode(value: String) {
         address = runCatching { PairingAddress.parse(value.trim()) }.getOrNull()
         val target = address
-        message = if (target == null || (if (scanningSettings) target.mode != offerMode else target.mode !in listOf(PairingMode.PROVIDER, PairingMode.SETTINGS))) {
+        message = if (target == null || (if (scanningSettings) target.mode != PairingMode.SETTINGS_OFFER else target.mode !in listOf(PairingMode.PROVIDER, PairingMode.SETTINGS))) {
             address = null
             "Codice QR non valido."
         } else null
@@ -78,11 +80,10 @@ internal fun PairingDialog(
     DisposableEffect(page) {
         val receiver = if (page == TransferPage.SEND || scanningSettings) null else runCatching {
             val payload = when (page) {
-                TransferPage.OFFER_FILTERS -> LibraryPreferences(context, requireNotNull(account)).exportChannelFilters()
                 TransferPage.OFFER_SETTINGS -> exportSettings(context, requireNotNull(account))
                 else -> null
             }
-            PairingReceiver(if (offering) offerMode else mode, { data ->
+            PairingReceiver(if (offering) PairingMode.SETTINGS_OFFER else mode, { data ->
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     if (offering) {
                         code = null
@@ -140,14 +141,12 @@ internal fun PairingDialog(
                             else "Invia il provider attivo e le impostazioni a questo dispositivo.")
                     }
                 } else if (received != null) {
-                    Text(if (filterTransfer) "La copia sostituirà entrambi gli elenchi dei filtri su questo dispositivo."
-                        else if (received?.optBoolean("remove") == true) "Richiesta di rimozione del provider. Conferma per applicarla."
+                    Text(if (received?.optBoolean("remove") == true) "Richiesta di rimozione del provider. Conferma per applicarla."
                         else if (received?.optString("server")?.startsWith("http://", ignoreCase = true) == true)
                             "Il provider usa HTTP. Le credenziali possono transitare senza cifratura verso il provider. Conferma solo se ti fidi della rete."
                         else "Dati ricevuti. Conferma per applicarli.")
                 } else {
-                    Text(if (filterTransfer) "Sull’altro dispositivo, sulla stessa rete locale, scegli Ricevi filtri. Scansiona il QR oppure digita il codice di collegamento."
-                        else if (offering) "Scansiona il codice dal nuovo dispositivo sulla stessa rete locale. Il trasferimento include le credenziali del provider."
+                    Text(if (offering) "Scansiona il codice dal nuovo dispositivo sulla stessa rete locale. Il trasferimento include le credenziali del provider."
                         else "Apri KYK TV sul telefono e scansiona il codice sulla stessa rete locale.")
                     code?.let { value ->
                         val bitmap = remember(value) { pairingQr(value) }
@@ -168,8 +167,7 @@ internal fun PairingDialog(
             val data = received
             if (data != null) {
                 Action("Applica", tv, {
-                    val receivedMode = if (filterTransfer) PairingMode.FILTERS_OFFER
-                        else if (scanningSettings) PairingMode.SETTINGS else mode
+                    val receivedMode = if (scanningSettings) PairingMode.SETTINGS else mode
                     if (runCatching { apply(receivedMode, data) }.isSuccess) close()
                     else message = "Impossibile applicare i dati ricevuti."
                 })
@@ -219,7 +217,7 @@ internal fun PairingDialog(
     )
 }
 
-private fun pairingQr(value: String): Bitmap {
+internal fun pairingQr(value: String): Bitmap {
     val size = 360
     val matrix = QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, size, size)
     val pixels = IntArray(size * size) { index ->

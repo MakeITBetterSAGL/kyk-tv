@@ -82,9 +82,10 @@ internal class PairingReceiver(
             val bytes = ByteArray(length)
             java.io.DataInputStream(session.inputStream).readFully(bytes)
             val data = pairing.decrypt(bytes)
-            if (offer == null) {
+            val pushedFilters = if (pairing.mode == PairingMode.FILTERS_OFFER) data.optJSONObject("filters") else null
+            if (offer == null || pushedFilters != null) {
                 require(used.compareAndSet(false, true))
-                receive(data)
+                receive(pushedFilters ?: data)
                 newFixedLengthResponse(Response.Status.OK, MIME_PLAINTEXT, "")
             } else {
                 require(data.optBoolean("receive"))

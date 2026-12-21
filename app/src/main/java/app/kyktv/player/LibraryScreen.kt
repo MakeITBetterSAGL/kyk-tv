@@ -1185,7 +1185,7 @@ private fun LibrarySettings(
     val settingsList = key(page, displayChoice) { androidx.compose.foundation.lazy.rememberLazyListState() }
     LaunchedEffect(editingFilter, page) {
         if (page in listOf(SettingsPage.FILTERS, SettingsPage.CHANNEL_TEXT) && editingFilter != null) {
-            settingsList.scrollToItem(3)
+            settingsList.scrollToItem(2)
             withFrameNanos {}
             if (tv) filterFocus.requestFocus()
         }
@@ -1359,8 +1359,7 @@ private fun LibrarySettings(
                     SettingsPage.DOWNLOADS -> item { DownloadSettings(tv) }
                     SettingsPage.ABOUT -> item { AppInformation(tv) }
                     SettingsPage.FILTERS, SettingsPage.CHANNEL_TEXT -> {
-                        item { Action("Mostra QR dei filtri", tv, { transfer(TransferPage.OFFER_FILTERS) }, Modifier.fillMaxWidth()) }
-                        item { Action("Ricevi filtri", tv, { transfer(TransferPage.SCAN_FILTERS) }, Modifier.fillMaxWidth()) }
+                        item { Action("Collega dispositivi", tv, { transfer(TransferPage.LINK_FILTERS) }, Modifier.fillMaxWidth()) }
                         item {
                             Text(if (page == SettingsPage.CHANNEL_TEXT) "Il testo inserito viene rimosso dal nome senza nascondere il canale."
                                 else "Un testo semplice cerca ovunque nel nome. % e * sostituiscono qualsiasi sequenza.",
