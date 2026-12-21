@@ -76,14 +76,32 @@ internal interface OfflineEpisodesDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun indexExisting(episode: OfflineEpisode)
+    @Query("DELETE FROM OfflineEpisode WHERE account = :account AND episode = :id AND uri = :uri")
+    suspend fun delete(account: String, id: Long, uri: String)
 }
 
-@Database(entities = [Favorite::class, LiveSnapshot::class, SeriesProgress::class, OfflineEpisode::class], version = 4, exportSchema = false)
+@Entity(primaryKeys = ["account", "id"])
+internal data class OfflineMovie(val account: String, val id: Long, val uri: String)
+
+@Dao
+internal interface OfflineMoviesDao {
+    @Query("SELECT * FROM OfflineMovie WHERE account = :account AND id = :id")
+    fun observe(account: String, id: Long): Flow<OfflineMovie?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun save(movie: OfflineMovie)
+
+    @Query("DELETE FROM OfflineMovie WHERE account = :account AND id = :id AND uri = :uri")
+    suspend fun delete(account: String, id: Long, uri: String)
+}
+
+@Database(entities = [Favorite::class, LiveSnapshot::class, SeriesProgress::class, OfflineEpisode::class, OfflineMovie::class], version = 5, exportSchema = false)
 internal abstract class FavoritesDatabase : RoomDatabase() {
     abstract fun favorites(): FavoriteDao
     abstract fun liveCache(): LiveSnapshotDao
     abstract fun seriesProgress(): SeriesProgressDao
     abstract fun offlineEpisodes(): OfflineEpisodesDao
+    abstract fun offlineMovies(): OfflineMoviesDao
 
     companion object {
         @Volatile private var instance: FavoritesDatabase? = null
@@ -105,10 +123,16 @@ internal abstract class FavoritesDatabase : RoomDatabase() {
             }
         }
 
+        private val addOfflineMovies = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS OfflineMovie (account TEXT NOT NULL, id INTEGER NOT NULL, uri TEXT NOT NULL, PRIMARY KEY(account, id))")
+            }
+        }
+
         fun get(context: Context): FavoritesDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, FavoritesDatabase::class.java, "favorites.db"
-            ).addMigrations(addLiveCache, addSeriesProgress, addOfflineEpisodes).build().also { instance = it }
+            ).addMigrations(addLiveCache, addSeriesProgress, addOfflineEpisodes, addOfflineMovies).build().also { instance = it }
         }
     }
 }

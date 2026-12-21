@@ -61,6 +61,9 @@ internal object MediaDownloads {
                                 accountKey, item.id, id, item.seriesTitle ?: item.title, item.seriesCategory, item.title, uri.toString()
                             ))
                         }
+                        if (item.directory == "movie") {
+                            FavoritesDatabase.get(context).offlineMovies().save(OfflineMovie(accountKey, item.id, uri.toString()))
+                        }
                         completed++
                     } catch (cancelled: CancellationException) {
                         throw cancelled

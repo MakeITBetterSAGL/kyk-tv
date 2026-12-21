@@ -56,7 +56,7 @@ internal fun openExternal(context: Context, url: String): Boolean =
 @Composable
 internal fun MovieDetails(
     tv: Boolean, account: Account, item: Channel, repository: XtreamRepository, loader: ImageLoader,
-    download: (String?) -> Unit, play: (String?) -> Unit
+    download: (String?) -> Unit, play: (String?, String?) -> Unit
 ) {
     val context = LocalContext.current
     val focus = remember { FocusRequester() }
@@ -76,6 +76,17 @@ internal fun MovieDetails(
     val details = result?.getOrNull()
     val info = details?.info
     val trailer = trailerUrl(info?.trailer)
+    val extension = details?.stream?.extension ?: item.extension
+    val movieId = requireNotNull(item.id)
+    val accountKey = remember(account) { LibraryPreferences(context, account).accountKey }
+    val dao = remember(context) { FavoritesDatabase.get(context).offlineMovies() }
+    val flow = remember(dao, accountKey, movieId) { dao.observe(accountKey, movieId) }
+    val record by flow.collectAsStateWithLifecycle(initialValue = null)
+    val downloads by MediaDownloads.status.collectAsStateWithLifecycle()
+    var deletedUri by remember(item.id) { mutableStateOf<String?>(null) }
+    val offlineUri = (record?.uri ?: MediaDownloads.localUri(context, account, Playback(item.name.orEmpty(), "movie", movieId, extension))?.toString())
+        ?.takeUnless { it == deletedUri }
+    LaunchedEffect(downloads.running) { if (downloads.running) deletedUri = null }
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -85,11 +96,14 @@ internal fun MovieDetails(
         if (poster != null) AsyncImage(poster.toString(), null, imageLoader = loader,
             modifier = Modifier.height(160.dp).width(110.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Action("Riproduci", tv, { play(details?.stream?.extension ?: item.extension) }, Modifier.focusRequester(focus), selected = true)
-            Action("Scarica film", tv, { download(details?.stream?.extension ?: item.extension) })
+            Action("Riproduci", tv, { play(extension, offlineUri) }, Modifier.focusRequester(focus), selected = true)
+            if (offlineUri == null) Action("Scarica film", tv, { download(extension) })
+            else DeleteDownloadAction(tv, item.name.orEmpty(), offlineUri, enabled = !downloads.running) {
+                dao.delete(accountKey, movieId, offlineUri)
+                deletedUri = offlineUri
+            }
             if (trailer != null) Action("Guarda trailer", tv, { browserUnavailable = !openExternal(context, trailer) })
         }
-        val downloads by MediaDownloads.status.collectAsStateWithLifecycle()
         DownloadIndicator(downloads)
         if (browserUnavailable) Text("Nessuna app disponibile per aprire il link.")
         when {

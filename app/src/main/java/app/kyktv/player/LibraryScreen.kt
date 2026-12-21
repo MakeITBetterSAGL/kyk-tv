@@ -534,7 +534,7 @@ internal fun LibraryScreen(
                 val progress = seriesHistory.firstOrNull { it.series == item.series && it.episode == item.episode }
                 playback = Playback(item.title, "series", item.episode, seriesId = item.series,
                     startPosition = progress?.position?.coerceAtLeast(0L) ?: 0L, offlineUri = item.uri)
-            })
+            }, remove = { item -> offlineDao.delete(prefs.accountKey, item.episode, item.uri) })
         return
     }
 
@@ -543,8 +543,8 @@ internal fun LibraryScreen(
         MovieDetails(tv, account, movie, repository, logoLoader,
             download = { extension ->
                 queue(listOf(Playback(movie.name.orEmpty(), "movie", requireNotNull(movie.id), extension)))
-            }) { extension ->
-            playback = Playback(movie.name.orEmpty(), "movie", requireNotNull(movie.id), extension)
+            }) { extension, offlineUri ->
+            playback = Playback(movie.name.orEmpty(), "movie", requireNotNull(movie.id), extension, offlineUri = offlineUri)
         }
         return
     }
@@ -1464,7 +1464,7 @@ private fun SeriesScreen(
 @Composable
 private fun OfflineSeriesScreen(
     tv: Boolean, available: List<OfflineEpisode>?, series: Long?, select: (Long) -> Unit,
-    play: (OfflineEpisode) -> Unit
+    play: (OfflineEpisode) -> Unit, remove: suspend (OfflineEpisode) -> Unit
 ) {
     val focus = remember { FocusRequester() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1480,7 +1480,10 @@ private fun OfflineSeriesScreen(
                         Action(item.seriesTitle, tv, { select(item.series) }, Modifier.fillMaxWidth())
                     }
                 } else items(episodes, key = { it.episode }) { item ->
-                    Action(item.title, tv, { play(item) }, Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Action(item.title, tv, { play(item) }, Modifier.weight(1f))
+                        DeleteDownloadAction(tv, item.title, item.uri) { remove(item) }
+                    }
                 }
             }
         }
