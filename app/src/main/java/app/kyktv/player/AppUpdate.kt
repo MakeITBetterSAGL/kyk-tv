@@ -22,7 +22,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
-internal data class ReleaseAsset(val tag: String, val url: HttpUrl, val size: Long, val digest: String)
+internal data class ReleaseAsset(val tag: String, val url: HttpUrl, val size: Long, val digest: String, val buildCode: Long)
 internal class UpdateFailure(val description: String) : Exception()
 
 internal object AppUpdate {
@@ -63,7 +63,7 @@ internal object AppUpdate {
                 throw UpdateFailure("La verifica di integrità dell’aggiornamento è fallita.")
             }
             currentCoroutineContext().ensureActive()
-            verify(context, temp)
+            verify(context, temp, asset.buildCode)
             Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } finally {
             temp.delete()
@@ -86,7 +86,7 @@ internal object AppUpdate {
     private fun apkFile(context: Context) = File(context.cacheDir, "updates/kyk-tv-update.apk")
 
     @Suppress("DEPRECATION")
-    private fun verify(context: Context, file: File) {
+    private fun verify(context: Context, file: File, expectedBuild: Long) {
         val manager = context.packageManager
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
         val installed = manager.getPackageInfo(context.packageName, flags)
@@ -96,7 +96,9 @@ internal object AppUpdate {
         if (archive.packageName != context.packageName || installedSigners.isEmpty() || signers(archive) != installedSigners) {
             throw UpdateFailure("La firma dell’aggiornamento non corrisponde a KYK TV.")
         }
-        if (PackageInfoCompat.getLongVersionCode(archive) <= PackageInfoCompat.getLongVersionCode(installed)) {
+        val archiveBuild = PackageInfoCompat.getLongVersionCode(archive)
+        if (archiveBuild != expectedBuild) throw UpdateFailure("Il codice di build dell’APK non corrisponde alla release.")
+        if (archiveBuild <= PackageInfoCompat.getLongVersionCode(installed)) {
             throw UpdateFailure("L’APK scaricato non è più recente della versione installata.")
         }
     }

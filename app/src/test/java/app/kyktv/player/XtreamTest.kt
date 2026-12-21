@@ -13,13 +13,11 @@ import org.junit.Test
 
 class XtreamTest {
     @Test
-    fun comparesReleaseVersionsNumerically() {
-        assertEquals(true, isNewerVersion("v1.0.0", "0.10.0"))
-        assertEquals(true, isNewerVersion("v1.10.0", "1.9.9"))
-        assertEquals(false, isNewerVersion("v1.0.0", "1.0.0"))
-        assertEquals(true, isNewerVersion("v1.2.0-beta.2", "1.1.1"))
-        assertEquals(true, isNewerVersion("v1.2.0-beta.10", "1.2.0-beta.2"))
-        assertEquals(false, isNewerVersion("v1.2.0-beta.2", "1.2.0"))
+    fun readsAnUnambiguousAndroidBuildFromReleaseNotes() {
+        assertEquals(22L, releaseBuildCode("KYK TV 1.2.7\n\nAndroid versionCode: 22"))
+        assertNull(releaseBuildCode("KYK TV 1.2.7"))
+        assertNull(releaseBuildCode("Android versionCode: 0"))
+        assertNull(releaseBuildCode("Android versionCode: 22\nAndroid versionCode: 23"))
     }
 
     @Test

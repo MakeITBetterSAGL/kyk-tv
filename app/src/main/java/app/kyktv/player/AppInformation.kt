@@ -45,14 +45,14 @@ internal fun AppInformation(tv: Boolean) {
         }
     }
     fun checkOrDownload(installUpdate: Boolean) {
-        val selected = update
         scope.launch {
             busy = true
             message = null
+            update = null
             progress = null
             try {
-                val asset = if (installUpdate && selected != null) selected else latestStableRelease()
-                update = asset.takeIf { isNewerVersion(asset.tag, info.versionName.orEmpty()) }
+                val asset = latestStableRelease()
+                update = asset.takeIf { it.buildCode > PackageInfoCompat.getLongVersionCode(info) }
                 if (update == null) {
                     message = "Hai già la versione più recente."
                 } else if (installUpdate) {
@@ -82,7 +82,7 @@ internal fun AppInformation(tv: Boolean) {
     Text("${ui("Versione")} ${info.versionName} · ${PackageInfoCompat.getLongVersionCode(info)}")
     Text("Player per Android e Android TV")
     Action("Verifica aggiornamenti", tv, { checkOrDownload(false) }, Modifier.fillMaxWidth(), enabled = !busy && !installPending)
-    update?.let { Text("${ui("Aggiornamento disponibile")} · ${it.tag}") }
+    update?.let { Text("${ui("Aggiornamento disponibile")} · ${it.tag} · build ${it.buildCode}") }
     Action("Scarica da GitHub", tv, { checkOrDownload(true) }, Modifier.fillMaxWidth(), enabled = !busy && !installPending)
     if (downloading) {
         Text("Download dell’aggiornamento in corso…")
@@ -95,7 +95,7 @@ internal fun AppInformation(tv: Boolean) {
 }
 
 private suspend fun latestStableRelease(): ReleaseAsset = withContext(Dispatchers.IO) {
-    val request = Request.Builder().url("$RELEASES_API/latest").build()
+    val request = Request.Builder().url("$RELEASES_API/latest").cacheControl(okhttp3.CacheControl.FORCE_NETWORK).build()
     OkHttpClient().newCall(request).execute().use { response ->
         check(response.isSuccessful)
         val payload = requireNotNull(response.body).string()
@@ -105,7 +105,9 @@ private suspend fun latestStableRelease(): ReleaseAsset = withContext(Dispatcher
 
 private fun releaseAsset(release: JSONObject): ReleaseAsset? {
     val tag = release.optString("tag_name")
-    if (release.optBoolean("draft") || release.optBoolean("prerelease") || parseVersion(tag) == null) return null
+    if (release.optBoolean("draft") || release.optBoolean("prerelease") || tag.isBlank()) return null
+    val buildCode = releaseBuildCode(release.optString("body"))
+        ?: throw UpdateFailure("La release non indica un codice di build Android valido.")
     val assets = release.optJSONArray("assets") ?: return null
     return (0 until assets.length()).firstNotNullOfOrNull { index ->
         val asset = assets.getJSONObject(index)
@@ -116,38 +118,10 @@ private fun releaseAsset(release: JSONObject): ReleaseAsset? {
             url.pathSegments != listOf("MakeITBetterSAGL", "kyk-tv", "releases", "download", tag, name)) {
             return@firstNotNullOfOrNull null
         }
-        ReleaseAsset(tag, url, asset.optLong("size"), asset.optString("digest").removePrefix("sha256:"))
+        ReleaseAsset(tag, url, asset.optLong("size"), asset.optString("digest").removePrefix("sha256:"), buildCode)
     }
 }
 
-private data class ReleaseVersion(val numbers: List<Int>, val suffix: List<String>)
-
-private fun parseVersion(value: String): ReleaseVersion? {
-    val parts = value.removePrefix("v").substringBefore('+').split('-', limit = 2)
-    val numbers = parts.first().split('.').map { it.toIntOrNull() ?: return null }
-    return ReleaseVersion(numbers, parts.getOrNull(1)?.split('.') ?: emptyList())
-}
-
-private fun compareVersions(first: String, second: String): Int {
-    val a = parseVersion(first) ?: return -1
-    val b = parseVersion(second) ?: return 1
-    for (i in 0 until maxOf(a.numbers.size, b.numbers.size)) {
-        val comparison = (a.numbers.getOrNull(i) ?: 0).compareTo(b.numbers.getOrNull(i) ?: 0)
-        if (comparison != 0) return comparison
-    }
-    if (a.suffix.isEmpty() || b.suffix.isEmpty()) return a.suffix.isEmpty().compareTo(b.suffix.isEmpty())
-    for ((left, right) in a.suffix.zip(b.suffix)) {
-        val leftNumber = left.toLongOrNull()
-        val rightNumber = right.toLongOrNull()
-        val comparison = when {
-            leftNumber != null && rightNumber != null -> leftNumber.compareTo(rightNumber)
-            leftNumber != null -> -1
-            rightNumber != null -> 1
-            else -> left.compareTo(right)
-        }
-        if (comparison != 0) return comparison
-    }
-    return a.suffix.size.compareTo(b.suffix.size)
-}
-
-internal fun isNewerVersion(candidate: String, installed: String): Boolean = compareVersions(candidate, installed) > 0
+internal fun releaseBuildCode(notes: String): Long? =
+    notes.lineSequence().map(String::trim).filter { it.startsWith("Android versionCode:") }
+        .singleOrNull()?.substringAfter(':')?.trim()?.toLongOrNull()?.takeIf { it > 0 }
