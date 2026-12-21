@@ -59,11 +59,13 @@ import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.hours
 
 private enum class SettingsPage(val label: String) {
-    MENU("Impostazioni"), CATALOGS("Attivazione cataloghi"), CATEGORIES("Gestione categorie"),
+    MENU("Impostazioni"), CATALOGS("Attivazione e aggiornamento cataloghi"), CHANNELS("Categorie e canali"), CATEGORIES("Gestione categorie"),
     STARTUP("Avvio"), DOWNLOADS("Download"), PARENTAL("Blocco categorie"), DISPLAY("Visualizzazione"), LANGUAGE("Lingua"),
-    REFRESH("Aggiornamento cataloghi"), PROVIDER("Gestione provider"), PLAYBACK("Riproduzione"),
-    EPG("Guida TV (EPG)"), FILTERS("Filtri per nascondere i canali"), CHANNEL_TEXT("Nascondi testi dai canali"), ABOUT("Informazioni")
+    PROVIDER("Gestione provider"), PLAYBACK("Riproduzione"),
+    EPG("Guida TV (EPG)"), FILTERS("Filtri canali"), CHANNEL_TEXT("Nascondi testi dai canali"), ABOUT("Informazioni")
 }
+
+private val channelSettings = listOf(SettingsPage.CATEGORIES, SettingsPage.PARENTAL, SettingsPage.FILTERS, SettingsPage.CHANNEL_TEXT)
 
 private enum class DisplayChoice(val label: String) {
     POSITION("Posizione categorie"), THEME("Tema"), COLOR("Colore del tema"), INTERFACE_SIZE("Dimensione interfaccia"),
@@ -340,6 +342,8 @@ internal fun LibraryScreen(
             playback != null -> playback = null
             settings == SettingsPage.DISPLAY && displayChoice != null -> displayChoice = null
             settings == SettingsPage.MENU -> settings = null
+            settings in channelSettings -> settings = SettingsPage.CHANNELS
+            settings == SettingsPage.DOWNLOADS -> settings = SettingsPage.PLAYBACK
             settings != null -> settings = SettingsPage.MENU
             seriesId != null && showEpisodes -> showEpisodes = false
             seriesId != null -> seriesId = null
@@ -778,12 +782,13 @@ private fun CatalogScreen(
         } else {
             CompactAction(tv, { open(item, content) }, Modifier.fillMaxWidth().then(focus).then(extra), true, false, false) {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.fillMaxWidth().heightIn(max = if (tv) 200.dp else 145.dp).aspectRatio(2f / 3f)) {
+                    Box(Modifier.widthIn(max = if (tv) 112.dp else 84.dp).aspectRatio(2f / 3f)) {
                         posterUrl(providerUrl, item.logo)?.let { poster ->
                             AsyncImage(poster.toString(), null, imageLoader = logoLoader,
-                                modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+                                modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                         }
                     }
+                    Spacer(Modifier.height(6.dp))
                     if (tv) androidx.tv.material3.Text(item.name.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     else Text(item.name.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -1174,14 +1179,11 @@ private fun LibrarySettings(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 when (page) {
-                    SettingsPage.MENU -> items(SettingsPage.entries.filter { it != SettingsPage.MENU }) { target ->
+                    SettingsPage.MENU, SettingsPage.CHANNELS -> items(if (page == SettingsPage.CHANNELS) channelSettings else listOf(SettingsPage.DISPLAY, SettingsPage.CATALOGS, SettingsPage.CHANNELS, SettingsPage.PROVIDER, SettingsPage.EPG, SettingsPage.PLAYBACK, SettingsPage.LANGUAGE, SettingsPage.STARTUP, SettingsPage.ABOUT)) { target ->
                         CategoryAction(tv, target.label, lastPage == target, Modifier.fillMaxWidth()) {
                             lastPage = target
                             navigate(target)
                         }
-                    }
-                    SettingsPage.CATALOGS -> items(listOf(CatalogSection.MOVIES, CatalogSection.SERIES)) { item ->
-                        ToggleSetting(tv, item.label, enabled[item] == true) { onToggleSection(item) }
                     }
                     SettingsPage.CATEGORIES -> {
                         item {
@@ -1251,7 +1253,10 @@ private fun LibrarySettings(
                         CategoryAction(tv, option.label, option == appearance.language, Modifier.fillMaxWidth(),
                             { appearance.language = option })
                     }
-                    SettingsPage.REFRESH -> {
+                    SettingsPage.CATALOGS -> {
+                        items(listOf(CatalogSection.MOVIES, CatalogSection.SERIES)) { item ->
+                            ToggleSetting(tv, item.label, enabled[item] == true) { onToggleSection(item) }
+                        }
                         item {
                             Text("L’aggiornamento automatico avviene mentre KYK TV è aperta.",
                                 style = MaterialTheme.typography.bodySmall)
@@ -1277,6 +1282,7 @@ private fun LibrarySettings(
                         item { Action("Rimuovi provider", tv, signOut, Modifier.fillMaxWidth()) }
                     }
                     SettingsPage.PLAYBACK -> {
+                        item { Action("Download", tv, { navigate(SettingsPage.DOWNLOADS) }, Modifier.fillMaxWidth()) }
                         item { ToggleSetting(tv, "Mostra sottotitoli", showSubtitles, toggleSubtitles) }
                         item { ToggleSetting(tv, "Raggruppa qualità dello stesso canale", grouped, toggleGrouping) }
                         item { Text("Qualità predefinita della diretta", style = MaterialTheme.typography.titleSmall) }
@@ -1437,7 +1443,10 @@ private fun SeriesScreen(
                             Action(item.label(), tv, { play(item) },
                                 Modifier.weight(1f).heightIn(min = 54.dp)
                                     .then(if (shouldRestore) Modifier.focusRequester(restore) else Modifier))
-                            Action("Scarica episodio", tv, { download(listOf(item)) })
+                            CompactAction(tv, { download(listOf(item)) }, Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
+                                enabled = true, selected = false, category = false, icon = true) {
+                                Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_download), ui("Scarica episodio"), Modifier.size(20.dp))
+                            }
                         }
                         if (shouldRestore) LaunchedEffect(item.id) {
                             withFrameNanos {}

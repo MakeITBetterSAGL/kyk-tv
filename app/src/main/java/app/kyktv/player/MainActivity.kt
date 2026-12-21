@@ -24,6 +24,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -248,15 +250,20 @@ internal fun CompactAction(
     }
     val padding = PaddingValues(horizontal = if (icon) 10.dp else 13.dp, vertical = 6.dp)
     if (tv) {
-        TvButton(onClick = onClick, onLongClick = onLongClick, modifier = modifier, enabled = enabled,
+        var focused by remember { mutableStateOf(false) }
+        TvButton(onClick = onClick, onLongClick = onLongClick, modifier = modifier.onFocusChanged { focused = it.isFocused }, enabled = enabled,
             shape = TvButtonDefaults.shape(shape), contentPadding = padding,
             scale = TvButtonDefaults.scale(focusedScale = 1f),
             colors = TvButtonDefaults.colors(
                 containerColor = container, contentColor = foreground,
-                focusedContainerColor = focusColor(colors.primary),
-                focusedContentColor = Color.White
+                focusedContainerColor = Color(0xFF81D4FA),
+                focusedContentColor = Color(0xFF10243A)
             )) {
-            content()
+            if (focused) {
+                androidx.tv.material3.ProvideTextStyle(androidx.tv.material3.LocalTextStyle.current.copy(fontWeight = FontWeight.Bold)) {
+                    ProvideTextStyle(LocalTextStyle.current.copy(fontWeight = FontWeight.Bold), content)
+                }
+            } else content()
         }
     } else if (onLongClick != null) {
         Surface(modifier, shape = shape, color = container, contentColor = foreground) {
