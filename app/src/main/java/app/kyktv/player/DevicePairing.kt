@@ -19,7 +19,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-internal enum class PairingMode { PROVIDER, SETTINGS, SETTINGS_OFFER }
+internal enum class PairingMode { PROVIDER, SETTINGS, SETTINGS_OFFER, FILTERS_OFFER }
 
 internal class PairingAddress(val mode: PairingMode, val host: String, val port: Int, private val key: ByteArray) {
     fun encode(): String = "KYK1:${mode.name}:$host:$port:${codec.encodeToString(key)}"
@@ -114,7 +114,7 @@ internal suspend fun sendPairing(address: PairingAddress, payload: JSONObject) =
 }
 
 internal suspend fun receiveSettings(address: PairingAddress): JSONObject = withContext(Dispatchers.IO) {
-    require(address.mode == PairingMode.SETTINGS_OFFER)
+    require(address.mode in listOf(PairingMode.SETTINGS_OFFER, PairingMode.FILTERS_OFFER))
     val challenge = address.encrypt(JSONObject().put("receive", true).toString())
     val request = Request.Builder().url("http://${address.host}:${address.port}/pair")
         .post(challenge.toRequestBody("application/octet-stream".toMediaType())).build()

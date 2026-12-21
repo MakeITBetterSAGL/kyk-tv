@@ -160,6 +160,25 @@ internal class LibraryPreferences(context: Context, account: Account) {
         get() = preferences.getBoolean("$accountKey/channel_logos", true)
         set(value) { preferences.edit().putBoolean("$accountKey/channel_logos", value).apply() }
 
+    fun exportChannelFilters() = org.json.JSONObject()
+        .put("hide", org.json.JSONArray(channelFilters.sorted()))
+        .put("strip", org.json.JSONArray(channelTextFilters.sorted()))
+
+    fun importChannelFilters(payload: org.json.JSONObject) {
+        fun rules(key: String): Set<String> {
+            val values = payload.getJSONArray(key)
+            return (0 until values.length()).map { index ->
+                val value = values.get(index)
+                require(value is String && value.isNotBlank() && value.length <= 120)
+                value
+            }.toSet()
+        }
+        val hidden = rules("hide")
+        val stripped = rules("strip")
+        preferences.edit().putStringSet("$accountKey/channel_filters", hidden)
+            .putStringSet("$accountKey/channel_text_filters", stripped).apply()
+    }
+
     var channelTextFilters: Set<String>
         get() = preferences.getStringSet("$accountKey/channel_text_filters", emptySet()).orEmpty().toSet()
         set(value) { preferences.edit().putStringSet("$accountKey/channel_text_filters", value).apply() }

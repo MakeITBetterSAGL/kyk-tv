@@ -91,7 +91,7 @@ private fun Catalog.liveCategories(): List<Category> {
 @Composable
 internal fun LibraryScreen(
     tv: Boolean, window: Window, session: Session.Ready, appearance: AppearancePreferences,
-    editProvider: () -> Unit, signOut: () -> Unit
+    editProvider: () -> Unit, signOut: () -> Unit, filtersRevision: Int
 ) {
     val account = session.account
     val context = LocalContext.current
@@ -163,8 +163,8 @@ internal fun LibraryScreen(
     var showSubtitles by remember(prefs) { mutableStateOf(prefs.showSubtitles) }
     var showNumbers by remember(prefs) { mutableStateOf(prefs.showChannelNumbers) }
     var showLogos by remember(prefs) { mutableStateOf(prefs.showChannelLogos) }
-    var channelTextFilters by remember(prefs) { mutableStateOf(prefs.channelTextFilters) }
-    var channelFilters by remember(prefs) { mutableStateOf(prefs.channelFilters) }
+    var channelTextFilters by remember(prefs, filtersRevision) { mutableStateOf(prefs.channelTextFilters) }
+    var channelFilters by remember(prefs, filtersRevision) { mutableStateOf(prefs.channelFilters) }
     var epgEnabled by remember(prefs) { mutableStateOf(prefs.epgEnabled) }
     var epgLimit by remember(prefs) { mutableIntStateOf(prefs.epgLimit) }
     var guideOpen by remember { mutableStateOf(false) }
@@ -1155,7 +1155,7 @@ private fun LibrarySettings(
     val settingsList = key(page, displayChoice) { androidx.compose.foundation.lazy.rememberLazyListState() }
     LaunchedEffect(editingFilter, page) {
         if (page in listOf(SettingsPage.FILTERS, SettingsPage.CHANNEL_TEXT) && editingFilter != null) {
-            settingsList.scrollToItem(1)
+            settingsList.scrollToItem(3)
             withFrameNanos {}
             if (tv) filterFocus.requestFocus()
         }
@@ -1320,6 +1320,8 @@ private fun LibrarySettings(
                     SettingsPage.DOWNLOADS -> item { DownloadSettings(tv) }
                     SettingsPage.ABOUT -> item { AppInformation(tv) }
                     SettingsPage.FILTERS, SettingsPage.CHANNEL_TEXT -> {
+                        item { Action("Mostra QR dei filtri", tv, { transfer(TransferPage.OFFER_FILTERS) }, Modifier.fillMaxWidth()) }
+                        item { Action("Ricevi filtri", tv, { transfer(TransferPage.SCAN_FILTERS) }, Modifier.fillMaxWidth()) }
                         item {
                             Text(if (page == SettingsPage.CHANNEL_TEXT) "Il testo inserito viene rimosso dal nome senza nascondere il canale."
                                 else "Un testo semplice cerca ovunque nel nome. % e * sostituiscono qualsiasi sequenza.",

@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
             val session by model.session.collectAsStateWithLifecycle()
             val activeAccount = (session as? Session.Ready)?.account
             val appearance = remember(activeAccount) { AppearancePreferences(this) }
+            var filtersRevision by remember { mutableIntStateOf(0) }
             var transferPage by remember { mutableStateOf<TransferPage?>(null) }
             val dark = when (appearance.theme) {
                 AppTheme.DARK, AppTheme.DIM -> true
@@ -150,14 +151,19 @@ class MainActivity : ComponentActivity() {
                                 }
                                 is Session.Login -> LoginScreen(tv, current, login = model::login)
                                 is Session.RestoreFailed -> RestoreScreen(tv, current, model::restore, model::signOut)
-                                is Session.Ready -> LibraryScreen(tv, window, current, appearance, model::editProvider, model::signOut)
+                                is Session.Ready -> LibraryScreen(tv, window, current, appearance, model::editProvider, model::signOut, filtersRevision)
                                 is Session.ProviderEdit -> LoginScreen(
                                     tv, Session.Login(current.message, current.busy), current.previous.account,
                                     model::cancelProviderEdit, model::saveProvider
                                 )
                             }
                             transferPage?.let { page ->
-                                PairingDialog(page, tv, activeAccount, { transferPage = null }, model::applyPairing)
+                                PairingDialog(page, tv, activeAccount, { transferPage = null }) { mode, data ->
+                                    if (mode == PairingMode.FILTERS_OFFER) {
+                                        activeAccount?.let { LibraryPreferences(this, it).importChannelFilters(data) }
+                                        filtersRevision++
+                                    } else model.applyPairing(mode, data)
+                                }
                             }
                         }
                     }
