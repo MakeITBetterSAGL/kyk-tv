@@ -783,7 +783,8 @@ private fun CatalogScreen(
     var pendingHeader by remember { mutableStateOf<String?>(null) }
     var pendingFirstChannel by remember { mutableStateOf(false) }
     val accordionState = rememberLazyGridState()
-    val gridState = key(category) { rememberLazyGridState() }
+    val gridState = rememberLazyGridState()
+    var gridCategory by rememberSaveable { mutableStateOf(category) }
     val settingsFocus = remember { FocusRequester() }
     var lastOpen by rememberSaveable { mutableStateOf<String?>(null) }
     val gutter = if (tv) 36.dp else 16.dp
@@ -975,16 +976,14 @@ private fun CatalogScreen(
                     Text(if (query.isNotBlank()) "Nessun risultato." else "Nessun contenuto in questa categoria.",
                         Modifier.weight(1f).padding(12.dp))
                 } else {
-                    key(category) {
-                        LazyVerticalGrid(
+                    LazyVerticalGrid(
                             GridCells.Fixed(columnCount),
                             Modifier.weight(1f), state = gridState,
                             contentPadding = PaddingValues(8.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(content, key = { requireNotNull(it.id) }) { tile(it, Modifier) }
-                        }
+                        items(content, key = { requireNotNull(it.id) }) { tile(it, Modifier) }
                     }
                 }
                 if (!recentSeries && categoryLayout == CategoryLayout.RIGHT) {
@@ -997,6 +996,10 @@ private fun CatalogScreen(
         if (returnItem == null && !restoreSettingsButton) {
             if (searching) searchFocus.requestFocus() else if (tv) initial.requestFocus()
         }
+    }
+    LaunchedEffect(category, accordion) {
+        if (!accordion && gridCategory != category) gridState.requestScrollToItem(0)
+        gridCategory = category
     }
     LaunchedEffect(tv, restoreSettingsButton, returnItem, content, accordion) {
         if (tv && restoreSettingsButton) {
@@ -1053,8 +1056,7 @@ private fun HideableCategory(
 ) {
     val id = requireNotNull(item.id)
     val longClick = if (id == FAVORITES || id == ALL_CATEGORIES) null else ({ hide(id) })
-    val remotePress = if (longClick != null) remoteLongPress(tv, select, longClick) else Modifier
-    CompactAction(tv, select, modifier.then(remotePress), true, selected, true, onLongClick = longClick) {
+    CompactAction(tv, select, modifier, true, selected, true, onLongClick = longClick) {
         val label = if (selected) "✓ ${item.name.orEmpty()}" else item.name.orEmpty()
         if (tv) androidx.tv.material3.Text(ui(label), maxLines = 1, overflow = TextOverflow.Ellipsis)
         else Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
