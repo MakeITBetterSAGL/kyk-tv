@@ -92,9 +92,24 @@ internal object AppUpdate {
         val installed = manager.getPackageInfo(context.packageName, flags)
         val archive = manager.getPackageArchiveInfo(file.absolutePath, flags)
             ?: throw UpdateFailure("Il file scaricato non è un APK Android valido.")
-        val installedSigners = signers(installed)
-        if (archive.packageName != context.packageName || installedSigners.isEmpty() || signers(archive) != installedSigners) {
-            throw UpdateFailure("La firma dell’aggiornamento non corrisponde a KYK TV.")
+        if (archive.packageName != context.packageName) {
+            throw UpdateFailure("Il pacchetto dell’aggiornamento non appartiene a KYK TV.")
+        }
+        var installedSigners = signers(installed)
+        var archiveSigners = signers(archive)
+        if (Build.VERSION.SDK_INT >= 28 && installedSigners.isEmpty()) {
+            installedSigners = manager.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                .signatures.orEmpty().toSet()
+        }
+        if (Build.VERSION.SDK_INT >= 28 && archiveSigners.isEmpty()) {
+            archiveSigners = manager.getPackageArchiveInfo(file.absolutePath, PackageManager.GET_SIGNATURES)
+                ?.signatures.orEmpty().toSet()
+        }
+        if (installedSigners.isEmpty() || archiveSigners.isEmpty()) {
+            throw UpdateFailure("Android non ha restituito i certificati necessari per verificare l’aggiornamento.")
+        }
+        if (archiveSigners != installedSigners) {
+            throw UpdateFailure("La copia installata e l’aggiornamento usano certificati diversi.")
         }
         val archiveBuild = PackageInfoCompat.getLongVersionCode(archive)
         if (archiveBuild != expectedBuild) throw UpdateFailure("Il codice di build dell’APK non corrisponde alla release.")
