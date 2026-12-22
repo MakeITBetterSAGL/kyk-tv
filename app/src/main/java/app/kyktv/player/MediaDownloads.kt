@@ -304,5 +304,20 @@ internal fun StartupSettings(tv: Boolean, appearance: AppearancePreferences) {
             permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
     }
-    Text("Se Android impedisce l’apertura automatica, KYK TV può mostrare una notifica.")
+    Text("Da Android 10 il sistema può bloccare l’apertura automatica. Se le notifiche sono abilitate, KYK TV può inviare un avviso da cui aprire l’app.")
+    if (appearance.launchOnBoot) {
+        val preferences = remember(context) { bootDiagnostics(context) }
+        val lastBoot = preferences.getLong("received_at", 0L)
+        if (lastBoot == 0L) {
+            Text("Nessun evento di riavvio registrato da quando è disponibile questa diagnostica.")
+        } else {
+            val date = android.text.format.DateFormat.getDateFormat(context).format(java.util.Date(lastBoot))
+            val time = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(lastBoot))
+            Text("${ui("Ultimo evento di riavvio ricevuto")} · $date $time")
+            if (Build.VERSION.SDK_INT >= 29) {
+                Text(if (preferences.getBoolean("notification_requested", false)) "Notifica di avvio inviata al sistema."
+                    else "Notifica di avvio non inviata.")
+            }
+        }
+    }
 }
