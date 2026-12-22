@@ -46,6 +46,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.BandwidthMeter
@@ -78,7 +79,7 @@ internal data class Playback(
 internal fun FullscreenPlayer(
     account: Account, playback: Playback, tv: Boolean, window: Window,
     loadProgram: (suspend () -> String?)? = null, openGuide: (() -> Unit)? = null,
-    zap: ((Int) -> Unit)? = null, showSubtitles: Boolean = true, savePosition: ((Long) -> Unit)? = null
+    zap: ((Int) -> Unit)? = null, showSubtitles: Boolean = true, bufferProfile: LiveBufferProfile = LiveBufferProfile.BALANCED, savePosition: ((Long) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val language = LocalUiLanguage.current
@@ -106,7 +107,7 @@ internal fun FullscreenPlayer(
             else -> preferredVariant(qualities, playback.preference, bandwidth.bitrateEstimate)
         })
     }
-    val player = remember(context, account) {
+    val player = remember(context, account, playback.live, bufferProfile) {
         // Media3 exceptions may include credential-bearing stream paths.
         Log.setLogLevel(Log.LOG_LEVEL_OFF)
         val client = OkHttpClient.Builder()
@@ -136,6 +137,15 @@ internal fun FullscreenPlayer(
             }
         }
         ExoPlayer.Builder(context)
+            .apply {
+                if (playback.live && bufferProfile != LiveBufferProfile.BALANCED) {
+                    setLoadControl(DefaultLoadControl.Builder()
+                        .setBufferDurationsMs(DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                            DefaultLoadControl.DEFAULT_MAX_BUFFER_MS, bufferProfile.startMs, bufferProfile.rebufferMs)
+                        .setPrioritizeTimeOverSizeThresholds(true)
+                        .build())
+                }
+            }
             .setBandwidthMeter(bandwidth)
             .setMediaSourceFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(context, measuredSource)))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)

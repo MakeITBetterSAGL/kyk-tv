@@ -42,6 +42,12 @@ internal enum class RefreshInterval(val label: String, val intervalHours: Long) 
     TWELVE_HOURS("Ogni 12 ore", 12), DAILY("Ogni 24 ore", 24)
 }
 
+internal enum class LiveBufferProfile(val label: String, val startMs: Int, val rebufferMs: Int) {
+    FAST("Avvio rapido", 750, 1_500),
+    BALANCED("Bilanciato", 0, 0),
+    STABLE("Più stabile", 4_000, 7_000)
+}
+
 internal class AppearancePreferences(context: Context) {
     private val preferences = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
     private val currentTheme = mutableStateOf(
@@ -147,6 +153,12 @@ internal class LibraryPreferences(context: Context, account: Account) {
         set(value) {
             preferences.edit().putString("$accountKey/live_category_order", org.json.JSONArray(value).toString()).apply()
         }
+
+    var liveBufferProfile: LiveBufferProfile
+        get() = LiveBufferProfile.entries.firstOrNull {
+            it.name == preferences.getString("$accountKey/live_buffer_profile", null)
+        } ?: LiveBufferProfile.BALANCED
+        set(value) { preferences.edit().putString("$accountKey/live_buffer_profile", value.name).apply() }
 
     var showSubtitles: Boolean
         get() = preferences.getBoolean("$accountKey/subtitles", true)

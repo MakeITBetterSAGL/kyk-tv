@@ -177,6 +177,7 @@ private fun LibraryContent(
     val locked = remember(prefs) { mutableStateMapOf(*CatalogSection.entries.map { it to protection.locked(it) }.toTypedArray()) }
     val unlocked = remember(prefs) { mutableStateMapOf<CatalogSection, Set<String>>() }
     var pinRequest by remember(prefs) { mutableStateOf<PinRequest?>(null) }
+    var bufferProfile by remember(prefs) { mutableStateOf(prefs.liveBufferProfile) }
     var showSubtitles by remember(prefs) { mutableStateOf(prefs.showSubtitles) }
     var showNumbers by remember(prefs) { mutableStateOf(prefs.showChannelNumbers) }
     var showLogos by remember(prefs) { mutableStateOf(prefs.showChannelLogos) }
@@ -405,7 +406,7 @@ private fun LibraryContent(
                         StreamVariant(requireNotNull(variant.channel.id), variant.quality)
                     }, preference = quality, preferListedStream = !groupChannels)
             }
-        }) else null, showSubtitles = showSubtitles, savePosition = it.seriesId?.let { id ->
+        }) else null, showSubtitles = showSubtitles, bufferProfile = bufferProfile, savePosition = it.seriesId?.let { id ->
             { position: Long ->
                 scope.launch { progressDao.save(SeriesProgress(prefs.accountKey, id, it.id, position, System.currentTimeMillis())) }
             }
@@ -451,6 +452,8 @@ private fun LibraryContent(
             liveOrder = liveOrder,
             changeLiveOrder = { order -> liveOrder = order; prefs.liveCategoryOrder = order },
             showSubtitles = showSubtitles,
+            bufferProfile = bufferProfile,
+            changeBufferProfile = { bufferProfile = it; prefs.liveBufferProfile = it },
             toggleSubtitles = { showSubtitles = !showSubtitles; prefs.showSubtitles = showSubtitles },
             filters = if (page == SettingsPage.CHANNEL_TEXT) channelTextFilters else channelFilters,
             thinButtons = thinButtons,
@@ -1199,6 +1202,8 @@ private fun LibrarySettings(
     liveOrder: List<String>,
     changeLiveOrder: (List<String>) -> Unit,
     showSubtitles: Boolean,
+    bufferProfile: LiveBufferProfile,
+    changeBufferProfile: (LiveBufferProfile) -> Unit,
     toggleSubtitles: () -> Unit,
     lockedCategories: Set<String>,
     toggleLock: (String) -> Unit,
@@ -1390,6 +1395,12 @@ private fun LibrarySettings(
                         item { Action("Download", tv, { returnFromDownloads = true; navigate(SettingsPage.DOWNLOADS) },
                             Modifier.fillMaxWidth().then(if (returnFromDownloads) Modifier.focusRequester(restoreFocus) else Modifier)) }
                         item { ToggleSetting(tv, "Mostra sottotitoli", showSubtitles, toggleSubtitles) }
+                        item {
+                            Text("Buffering della diretta", style = MaterialTheme.typography.titleSmall)
+                            Text("Avvio rapido attende meno dati. Più stabile attende più dati prima di riprodurre.",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        displayOptions(LiveBufferProfile.entries, bufferProfile, tv, { it.label }, changeBufferProfile)
                         item { ToggleSetting(tv, "Raggruppa qualità dello stesso canale", grouped, toggleGrouping) }
                         item { Text("Qualità predefinita della diretta", style = MaterialTheme.typography.titleSmall) }
                         items(ChannelQuality.entries) { option ->
