@@ -13,8 +13,8 @@ android {
         applicationId = "app.kyktv.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "1.2.8"
+        versionCode = 25
+        versionName = "1.2.9"
     }
 
     buildFeatures { compose = true }
