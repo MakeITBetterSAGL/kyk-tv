@@ -86,6 +86,10 @@ internal fun FullscreenPlayer(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val bandwidth = remember(context) { DefaultBandwidthMeter.getSingletonInstance(context) }
     val receivedBytes = remember { AtomicLong() }
+    val firstNetworkByteAt = remember { AtomicLong() }
+    var startupAt by remember { mutableLongStateOf(0L) }
+    var networkDelayMs by remember { mutableStateOf<Long?>(null) }
+    var firstFrameMs by remember { mutableStateOf<Long?>(null) }
     var speed by remember { mutableLongStateOf(0L) }
     var videoSize by remember { mutableStateOf(VideoSize.UNKNOWN) }
     var programTitle by remember { mutableStateOf<String?>(null) }
@@ -123,7 +127,10 @@ internal fun FullscreenPlayer(
                     override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
                     override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
                     override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
-                        if (isNetwork) receivedBytes.addAndGet(bytesTransferred.toLong())
+                        if (isNetwork && bytesTransferred > 0) {
+                            receivedBytes.addAndGet(bytesTransferred.toLong())
+                            if (firstNetworkByteAt.get() == 0L) firstNetworkByteAt.compareAndSet(0L, SystemClock.elapsedRealtime())
+                        }
                     }
                 })
             }
@@ -208,6 +215,10 @@ internal fun FullscreenPlayer(
         if (extension.equals("m3u8", ignoreCase = true)) media.setMimeType(MimeTypes.APPLICATION_M3U8)
         val position = if (playback.live) 0L else if (started) player.currentPosition else playback.startPosition
         player.setMediaItem(media.build(), position)
+        firstNetworkByteAt.set(0L)
+        networkDelayMs = null
+        firstFrameMs = null
+        startupAt = SystemClock.elapsedRealtime()
         player.prepare()
         player.playWhenReady = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
     }
@@ -241,6 +252,12 @@ internal fun FullscreenPlayer(
                 if (isPlaying) started = true else saveProgress()
             }
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) saveProgress() }
+            override fun onRenderedFirstFrame() {
+                if (!playback.live || startupAt == 0L || firstFrameMs != null) return
+                firstFrameMs = SystemClock.elapsedRealtime() - startupAt
+                networkDelayMs = firstNetworkByteAt.get().takeIf { it >= startupAt }?.minus(startupAt)
+            }
+
             override fun onVideoSizeChanged(size: VideoSize) { videoSize = size }
             override fun onTracksChanged(value: Tracks) { tracks = value }
 
@@ -394,6 +411,16 @@ internal fun FullscreenPlayer(
                         Action("Nascondi comandi", true, { controllerVisible = false })
                     }
                 }
+            }
+            if (playback.live) Column(
+                Modifier.align(Alignment.CenterEnd).safeDrawingPadding().background(Color.Black.copy(alpha = 0.75f)).padding(8.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                val protocol = if (transportStream) "MPEG-TS" else "HLS"
+                val frame = firstFrameMs?.let { "${ui("Primo fotogramma")} $it ms" } ?: ui("Avvio in corso…")
+                val network = networkDelayMs?.let { "${ui("Primi dati")} $it ms" }
+                Text(listOfNotNull(protocol, network, frame).joinToString(" · "), color = Color.White)
+                Action(if (transportStream) "Usa HLS" else "Usa MPEG-TS", tv, { transportStream = !transportStream })
             }
             programTitle?.let { title ->
                 Text(title, Modifier.align(Alignment.BottomStart).safeDrawingPadding()
