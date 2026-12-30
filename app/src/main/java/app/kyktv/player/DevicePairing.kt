@@ -151,7 +151,7 @@ internal fun importSettings(context: Context, account: Account, payload: JSONObj
     val prefix = LibraryPreferences(context, account).accountKey + "/"
     val appearance = setOf("theme", "color", "size", "text_size", "language", "font")
     val libraryStrings = setOf("layout", "refresh", "quality", "category_pin", "live_category_order", "live_buffer_profile")
-    val librarySets = CatalogSection.entries.map { it.name }.toSet() + setOf("channel_filters", "channel_text_filters", "disabled_channel_filters") + CatalogSection.entries.map { "locked/${it.name}" }
+    val librarySets = CatalogSection.entries.map { it.name }.toSet() + setOf("channel_filters", "channel_text_filters", "disabled_channel_filters", "known_live_categories") + CatalogSection.entries.map { "locked/${it.name}" }
     val columnKeys = CatalogSection.entries.map { "columns/${it.name}" }.toSet()
     val libraryFlags = CatalogSection.entries.map { "${it.name}/enabled" }.toSet() +
         setOf("channel_numbers", "channel_logos", "epg_enabled", "group_channels", "subtitles", "thin_buttons")

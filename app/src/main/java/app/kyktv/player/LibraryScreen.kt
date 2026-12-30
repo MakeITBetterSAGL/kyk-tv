@@ -201,7 +201,10 @@ private fun LibraryContent(
     val scope = rememberCoroutineScope()
     val catalogs = remember(account) { mutableStateMapOf(CatalogSection.LIVE to Result.success(session.catalog)) }
     var liveRefreshed by remember(account) { mutableStateOf(false) }
-    LaunchedEffect(session.catalog) { catalogs[CatalogSection.LIVE] = Result.success(session.catalog) }
+    LaunchedEffect(session.catalog) {
+        hidden[CatalogSection.LIVE] = prefs.hidden(CatalogSection.LIVE)
+        catalogs[CatalogSection.LIVE] = Result.success(session.catalog)
+    }
     val seriesDetails = remember(account) { mutableStateMapOf<Long, Result<SeriesDetails>>() }
     var section by rememberSaveable { mutableStateOf(CatalogSection.LIVE) }
     var restoreSettingsButton by rememberSaveable { mutableStateOf(false) }
@@ -314,6 +317,9 @@ private fun LibraryContent(
         if (enabled[item] != true || (!refresh && catalogs[item] != null)) return@withLock true
         val result = loadResult { repository.catalog(account, item) }
         if (enabled[item] == true && (result.isSuccess || catalogs[item]?.isSuccess != true)) {
+            if (item == CatalogSection.LIVE) {
+                result.getOrNull()?.let { hidden[item] = prefs.registerLiveCategories(it.categoryIds) }
+            }
             catalogs[item] = result
         }
         if (item == CatalogSection.LIVE && result.isSuccess && session.credentialsSaved) {

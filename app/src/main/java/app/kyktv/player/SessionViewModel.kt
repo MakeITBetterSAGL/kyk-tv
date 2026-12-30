@@ -62,7 +62,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                     importSettings(getApplication<Application>(), account, payload)
                     store.save(account)
                 }
-                state.value = Session.Ready(account, catalog, credentialsSaved = true)
+                state.value = readyWithCategories(account, catalog, credentialsSaved = true)
                 cacheAttempt { cache.save(account, catalog) }
             } catch (error: CancellationException) {
                 throw error
@@ -87,10 +87,10 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                     return@launch
                 }
                 val cached = cacheAttempt { cache.load(account) }
-                if (cached != null) state.value = Session.Ready(account, cached, true, startupRefreshing = true)
+                if (cached != null) state.value = readyWithCategories(account, cached, true, startupRefreshing = true)
                 try {
                     val fresh = repository.load(account)
-                    state.value = Session.Ready(account, fresh, true)
+                    state.value = readyWithCategories(account, fresh, true)
                     cacheAttempt { cache.save(account, fresh) }
                 } catch (error: CancellationException) {
                     throw error
@@ -130,7 +130,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                         false
                     }
                 }
-                state.value = Session.Ready(account, catalog, credentialsSaved = saved)
+                state.value = readyWithCategories(account, catalog, credentialsSaved = saved)
                 if (saved) cacheAttempt { cache.save(account, catalog) }
             } catch (error: CancellationException) {
                 throw error
@@ -183,7 +183,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val catalog = repository.load(account)
                 val saved = withContext(Dispatchers.IO) { runCatching { store.save(account) }.isSuccess }
-                state.value = if (saved) Session.Ready(account, catalog, credentialsSaved = true)
+                state.value = if (saved) readyWithCategories(account, catalog, credentialsSaved = true)
                     else current.copy(message = "Impossibile salvare il nuovo provider su questo dispositivo.")
                 if (saved) cacheAttempt { cache.save(account, catalog) }
             } catch (error: CancellationException) {
@@ -192,6 +192,13 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                 state.value = current.copy(message = providerMessage(error))
             }
         }
+    }
+
+    private fun readyWithCategories(
+        account: Account, catalog: Catalog, credentialsSaved: Boolean, startupRefreshing: Boolean = false
+    ): Session.Ready {
+        LibraryPreferences(getApplication<Application>(), account).registerLiveCategories(catalog.categoryIds)
+        return Session.Ready(account, catalog, credentialsSaved, startupRefreshing = startupRefreshing)
     }
 
     private fun rejectsAccount(error: Exception): Boolean =

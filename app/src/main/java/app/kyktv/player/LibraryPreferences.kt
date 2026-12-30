@@ -129,6 +129,22 @@ internal class LibraryPreferences(context: Context, account: Account) {
         Base64.URL_SAFE or Base64.NO_WRAP
     )
 
+    fun registerLiveCategories(ids: Set<String>): Set<String> {
+        val hidden = hidden(CatalogSection.LIVE)
+        if (ids.isEmpty()) return hidden
+
+        val knownKey = "$accountKey/known_live_categories"
+        val known = preferences.getStringSet(knownKey, null)
+        if (known != null && known.containsAll(ids)) return hidden
+
+        val updated = if (known == null) hidden else hidden + (ids - known)
+        preferences.edit()
+            .putStringSet(knownKey, known.orEmpty() + ids)
+            .putStringSet("$accountKey/${CatalogSection.LIVE.name}", updated)
+            .apply()
+        return updated
+    }
+
     fun hidden(section: CatalogSection): Set<String> =
         preferences.getStringSet("$accountKey/${section.name}", emptySet()).orEmpty().toSet()
 
